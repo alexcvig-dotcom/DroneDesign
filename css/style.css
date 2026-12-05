@@ -239,9 +239,11 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-w
 .explain.bad strong { color: var(--bad); }
 .score { font-size: 48px; font-weight: 800; color: var(--accent); margin: 8px 0; }
 
-.footer { display: flex; justify-content: space-between; gap: 12px; padding: 16px 24px 28px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.footer { display: grid; gap: 10px; padding: 16px 24px 28px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translate(-50%, 20px); background: var(--panel-2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; opacity: 0; transition: all .2s; pointer-events: none; z-index: 20; max-width: 90vw; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.good { border-color: var(--good); }
 .toast.bad { border-color: var(--bad); color: #ffd0d0; }
 .wline.strong { fill: var(--text); }
+.footer-row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.copyright { margin: 0; text-align: center; color: var(--text); font-size: 14px; letter-spacing: .02em; }
