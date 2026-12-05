@@ -1,0 +1,111 @@
+import { droneSvg } from './drone-svg.js';
+import { install, remove, canInstall, canRemove, partWeight, partQty, assemblyOrder, nextInstallable, nextRemovable } from '../build.js';
+import { formatMass } from '../physics.js';
+
+let log = [];
+let focus = null;
+
+export function render(root, app) {
+  log = [];
+  focus = null;
+  root.innerHTML = `
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head">
+          <h3>機體俯視圖</h3>
+          <div class="btn-row">
+            <button class="btn" data-act="next">下一步組裝</button>
+            <button class="btn ghost" data-act="prev">下一步拆解</button>
+          </div>
+        </div>
+        <div class="drone-stage" id="stage"></div>
+        <p class="hint">點擊圖上的零件或右側清單來安裝／拆下。虛線表示尚未安裝。</p>
+        <div id="tip" class="tip"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <h3>零件清單</h3>
+          <div class="btn-row">
+            <button class="btn small" data-act="all">全部組裝</button>
+            <button class="btn small ghost" data-act="none">全部拆解</button>
+          </div>
+        </div>
+        <ol class="parts" id="parts"></ol>
+        <div class="log" id="log" aria-live="polite"></div>
+      </section>
+    </div>`;
+
+  const refresh = () => draw(root, app);
+  root.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    const partEl = e.target.closest('[data-part]');
+    const { model } = app;
+    if (act === 'next') {
+      const id = nextInstallable(model, app.build);
+      if (!id) return app.toast('已全部組裝完成', 'good');
+      doToggle(app, id, true);
+    } else if (act === 'prev') {
+      const id = nextRemovable(model, app.build);
+      if (!id) return app.toast('已全部拆解', 'info');
+      doToggle(app, id, false);
+    } else if (act === 'all') {
+      let b = app.build;
+      for (const id of assemblyOrder(model)) if (!b.installed.includes(id)) b = install(model, b, id).build;
+      app.setBuild(b); addLog('一次組裝全部零件');
+    } else if (act === 'none') {
+      let b = app.build;
+      for (const id of [...assemblyOrder(model)].reverse()) if (b.installed.includes(id)) b = remove(model, b, id).build;
+      app.setBuild(b); addLog('一次拆解全部零件');
+    } else if (partEl) {
+      const id = partEl.dataset.part;
+      focus = id;
+      doToggle(app, id, !app.build.installed.includes(id));
+    } else return;
+    refresh();
+  });
+  refresh();
+}
+
+function addLog(text, kind = '') {
+  log.unshift({ text, kind });
+  log = log.slice(0, 6);
+}
+
+function doToggle(app, id, wantInstall) {
+  const { model } = app;
+  const p = model.parts.find((x) => x.id === id);
+  const res = wantInstall ? install(model, app.build, id) : remove(model, app.build, id);
+  focus = id;
+  if (res.error) {
+    addLog(`${wantInstall ? '無法安裝' : '無法拆下'}「${p.name}」：${res.error}`, 'bad');
+    app.toast(res.error, 'bad');
+    return;
+  }
+  const lostChecks = !wantInstall && (app.build.checks.smoke || app.build.checks.motors) && !(res.build.checks.smoke || res.build.checks.motors);
+  app.setBuild(res.build);
+  addLog(`${wantInstall ? '安裝' : '拆下'}「${p.name}」${wantInstall ? '' : `（−${formatMass(partWeight(model, p, app.sel))}）`}`, wantInstall ? 'good' : '');
+  if (lostChecks) addLog('已拆下電子零件，通電檢查需重新進行。', 'warn');
+}
+
+function draw(root, app) {
+  const { model, build, sel } = app;
+  root.querySelector('#stage').innerHTML = droneSvg(model, { installed: build.installed, sel, size: 420, highlight: focus });
+  const order = assemblyOrder(model);
+  root.querySelector('#parts').innerHTML = order.map((id) => {
+    const p = model.parts.find((x) => x.id === id);
+    const on = build.installed.includes(id);
+    const can = on ? canRemove(model, build, id) : canInstall(model, build, id);
+    const qty = partQty(model, p);
+    return `<li class="part-row ${on ? 'installed' : ''} ${can.ok ? '' : 'locked'} ${focus === id ? 'focus' : ''}">
+      <button data-part="${id}" title="${can.ok ? '' : can.reason}">
+        <span class="check">${on ? '✓' : ''}</span>
+        <span class="pname">${p.name}${qty > 1 ? ` ×${qty}` : ''}</span>
+        <span class="pw">${formatMass(partWeight(model, p, sel))}</span>
+        <span class="pact">${on ? '拆下' : '安裝'}</span>
+      </button>
+    </li>`;
+  }).join('');
+  const fp = model.parts.find((x) => x.id === focus);
+  root.querySelector('#tip').innerHTML = fp?.tip ? `<strong>${fp.name}：</strong>${fp.tip}` : '提示：先從機架開始，螺旋槳要等通電檢查都通過後再裝。';
+  root.querySelector('#log').innerHTML = log.map((l) => `<div class="log-line ${l.kind}">${l.text}</div>`).join('');
+}

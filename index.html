@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>無人機設計工坊 DroneDesign</title>
+  <meta name="description" content="互動式無人機教學：組裝、檢查、動力計算、接線圖、韌體 CLI、飛行模擬與測驗。" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg stroke='%2337d0b5' stroke-width='3' fill='none'%3E%3Cpath d='M8 8L24 24M24 8L8 24'/%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Ccircle cx='25' cy='7' r='5'/%3E%3Ccircle cx='7' cy='25' r='5'/%3E%3Ccircle cx='25' cy='25' r='5'/%3E%3C/g%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><g stroke="currentColor" stroke-width="2.5" fill="none"><path d="M9 9L23 23M23 9L9 23"/><circle cx="8" cy="8" r="5"/><circle cx="24" cy="8" r="5"/><circle cx="8" cy="24" r="5"/><circle cx="24" cy="24" r="5"/></g></svg>
+      <div>
+        <h1>無人機設計工坊</h1>
+        <p>動手組裝、計算、設定與試飛</p>
+      </div>
+    </div>
+    <div id="stats" class="stats" aria-live="polite"></div>
+  </header>
+
+  <nav id="model-picker" class="model-picker" aria-label="選擇機型"></nav>
+
+  <section class="model-head">
+    <div>
+      <h2 id="model-name"></h2>
+      <p id="model-summary"></p>
+    </div>
+    <div id="model-tags" class="tags"></div>
+  </section>
+
+  <nav id="tabs" class="tabs" role="tablist"></nav>
+  <main id="view" class="view"></main>
+
+  <footer class="footer">
+    <span>數值為教學用的物理估算，實際飛行請以實測為準。</span>
+    <button id="reset-all" class="link">重設所有進度</button>
+  </footer>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

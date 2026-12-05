@@ -1,0 +1,174 @@
+// 組裝狀態與衍生數據（純函式）。所有統計都從目前「已安裝」的零件即時計算，
+// 因此拆解後重量、推重比、飛行時間會立刻更新。
+
+import { MOTORS, PROPS, BATTERIES } from './data/catalog.js';
+import { analyze, operatingPoint, hoverPoint, cruiseEstimate } from './physics.js';
+
+export function defaultSelection(model) {
+  return { ...model.defaults };
+}
+
+export function createBuild(model) {
+  return { modelId: model.id, installed: [], checks: { smoke: false, motors: false }, motorFixes: {} };
+}
+
+export function resolveSelection(sel) {
+  return { motor: MOTORS[sel.motor], prop: PROPS[sel.prop], battery: BATTERIES[sel.battery] };
+}
+
+export function partQty(model, part) {
+  return part.qty === 'motors' ? model.motorCount : 1;
+}
+
+/** 單一零件（含數量）的重量，單位克。 */
+export function partWeight(model, part, sel) {
+  const r = resolveSelection(sel);
+  const qty = partQty(model, part);
+  switch (part.w) {
+    case 'motor': return r.motor.w * qty;
+    case 'prop': return r.prop.w * qty;
+    case 'battery': return r.battery.w;
+    case 'esc': return part.unitW != null ? part.unitW * qty : model.esc.w;
+    default: return part.w * qty;
+  }
+}
+
+export function weightOf(model, sel, partIds) {
+  const ids = new Set(partIds);
+  return model.parts.filter((p) => ids.has(p.id)).reduce((s, p) => s + partWeight(model, p, sel), 0);
+}
+
+export function fullWeight(model, sel) {
+  return weightOf(model, sel, model.parts.map((p) => p.id));
+}
+
+export function designFor(model, sel) {
+  const r = resolveSelection(sel);
+  return { ...r, motorCount: model.motorCount, esc: model.esc, avionicsA: model.avionicsA, minTw: model.minTw, thrustEff: model.thrustEff ?? 1 };
+}
+
+const partById = (model, id) => model.parts.find((p) => p.id === id);
+
+export function canInstall(model, build, partId) {
+  const p = partById(model, partId);
+  if (!p) return { ok: false, reason: '找不到零件' };
+  if (build.installed.includes(partId)) return { ok: false, reason: '已安裝' };
+  const missing = p.deps.filter((d) => !build.installed.includes(d));
+  if (missing.length) {
+    return { ok: false, reason: `需要先安裝：${missing.map((d) => partById(model, d).name).join('、')}` };
+  }
+  return { ok: true };
+}
+
+export function canRemove(model, build, partId) {
+  if (!build.installed.includes(partId)) return { ok: false, reason: '尚未安裝' };
+  const blockers = model.parts.filter((p) => build.installed.includes(p.id) && p.deps.includes(partId));
+  if (blockers.length) return { ok: false, reason: `需要先拆下：${blockers.map((b) => b.name).join('、')}` };
+  return { ok: true };
+}
+
+export function install(model, build, partId) {
+  const c = canInstall(model, build, partId);
+  if (!c.ok) return { build, error: c.reason };
+  return { build: { ...build, installed: [...build.installed, partId] } };
+}
+
+export function remove(model, build, partId) {
+  const c = canRemove(model, build, partId);
+  if (!c.ok) return { build, error: c.reason };
+  const p = partById(model, partId);
+  const checks = { ...build.checks };
+  // 拆下電子零件或馬達後，先前的檢查結果不再有效
+  if (p.electrical || p.cat === 'motor' || p.cat === 'esc' || p.cat === 'fc') {
+    checks.smoke = false; checks.motors = false;
+  }
+  return { build: { ...build, installed: build.installed.filter((id) => id !== partId), checks } };
+}
+
+/** 依相依關係排出的組裝順序（拓撲排序，穩定保留宣告順序）。 */
+export function assemblyOrder(model) {
+  const done = [];
+  const left = [...model.parts];
+  while (left.length) {
+    const i = left.findIndex((p) => p.deps.every((d) => done.includes(d)));
+    if (i < 0) throw new Error(`零件相依關係有循環：${model.id}`);
+    done.push(left.splice(i, 1)[0].id);
+  }
+  return done;
+}
+
+export function nextInstallable(model, build) {
+  return assemblyOrder(model).find((id) => canInstall(model, build, id).ok) ?? null;
+}
+
+export function nextRemovable(model, build) {
+  return [...assemblyOrder(model)].reverse().find((id) => canRemove(model, build, id).ok) ?? null;
+}
+
+export function isComplete(model, build) {
+  return model.parts.every((p) => build.installed.includes(p.id));
+}
+
+const has = (build, id) => build.installed.includes(id);
+const escPartId = (model) => (model.parts.find((p) => p.cat === 'esc' && p.id === 'esc') ?? model.parts.find((p) => p.isEsc))?.id;
+
+/** 測試與飛行的前置條件。 */
+export function readiness(model, build) {
+  const nonProp = model.parts.filter((p) => p.cat !== 'prop');
+  const missingNonProp = nonProp.filter((p) => !has(build, p.id)).map((p) => p.name);
+  const propsOn = has(build, 'props');
+  const smoke = missingNonProp.length
+    ? { ok: false, reason: `冒煙測試前需裝好所有電子零件與電池，尚缺：${missingNonProp.join('、')}` }
+    : { ok: true };
+  let motors;
+  if (missingNonProp.length) motors = { ok: false, reason: `馬達測試前需裝好除螺旋槳以外的所有零件，尚缺：${missingNonProp.join('、')}` };
+  else if (propsOn) motors = { ok: false, reason: '安全規則：馬達測試必須先拆下螺旋槳。' };
+  else if (!build.checks.smoke) motors = { ok: false, reason: '請先通過冒煙測試。' };
+  else motors = { ok: true };
+  const missingAll = model.parts.filter((p) => !has(build, p.id)).map((p) => p.name);
+  let fly;
+  if (missingAll.length) fly = { ok: false, reason: `所有零件都安裝完成才能飛行，尚缺：${missingAll.join('、')}` };
+  else if (!build.checks.smoke) fly = { ok: false, reason: '尚未通過冒煙測試。' };
+  else if (!build.checks.motors) fly = { ok: false, reason: '尚未通過馬達方向測試。' };
+  else fly = { ok: true };
+  return { smoke, motors, fly };
+}
+
+/**
+ * 上方統計列：全部從已安裝零件計算。
+ * 推力需要馬達、螺旋槳、電調與電池都已安裝；飛行時間另外需要能懸停。
+ */
+export function liveStats(model, build, sel) {
+  const weightG = weightOf(model, sel, build.installed);
+  const auwG = fullWeight(model, sel);
+  const escId = escPartId(model);
+  const powered = has(build, 'motors') && has(build, 'props') && has(build, 'battery') && (!escId || has(build, escId));
+  const design = designFor(model, sel);
+  let thrustG = null, tw = null, flightMin = null, hover = null;
+  if (powered && weightG > 0) {
+    thrustG = operatingPoint(design, 1, 1).thrustG;
+    tw = thrustG / weightG;
+    hover = hoverPoint(design, weightG, 0.6);
+    flightMin = hover ? ((design.battery.mAh / 1000) * 0.8 / hover.batteryA) * 60 : null;
+  }
+  return { weightG, auwG, thrustG, tw, flightMin, hover, powered, complete: isComplete(model, build), installedCount: build.installed.length, totalParts: model.parts.length };
+}
+
+/** 設計計算機：以完整起飛重量分析。 */
+export function designReport(model, sel) {
+  const design = designFor(model, sel);
+  const auw = fullWeight(model, sel);
+  const report = analyze(design, auw);
+  if (model.vtol) report.cruise = cruiseEstimate(design, auw, { speed: model.vtol.cruiseSpeed, liftToDrag: model.vtol.liftToDrag });
+  return { design, auw, ...report };
+}
+
+/** 馬達實際轉向（教學情境：部分馬達線焊反）。 */
+export function wiredReversed(model) {
+  const n = model.motorCount;
+  // 依機型 id 產生固定的「焊反」馬達，讓每台的測驗都一致
+  const seed = [...model.id].reduce((s, ch) => s + ch.charCodeAt(0), 0);
+  const a = seed % n;
+  const b = (seed * 7 + 3) % n;
+  return a === b ? [a] : [a, b];
+}

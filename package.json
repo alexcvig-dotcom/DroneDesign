@@ -1,0 +1,12 @@
+{
+  "name": "dronedesign",
+  "version": "1.0.0",
+  "private": true,
+  "description": "互動式無人機教學：組裝、檢查、動力計算、接線圖、韌體 CLI、飛行模擬與測驗",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": { "node": ">=18" }
+}

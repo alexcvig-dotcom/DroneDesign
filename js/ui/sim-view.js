@@ -1,0 +1,186 @@
+import { createSim, step, arm, toggleTransition, forwardVec } from '../sim/flight.js';
+import { makeCamera, buildScene, drawWorld, drawDrone, drawOsd } from '../sim/render.js';
+import { fullWeight, designFor } from '../build.js';
+
+let raf = 0;
+let cleanup = [];
+
+export function destroy() {
+  cancelAnimationFrame(raf);
+  cleanup.forEach((f) => f());
+  cleanup = [];
+}
+
+const KEYMAP = {
+  KeyW: 'thrUp', KeyS: 'thrDown', KeyA: 'yawL', KeyD: 'yawR',
+  ArrowUp: 'fwd', ArrowDown: 'back', ArrowLeft: 'left', ArrowRight: 'right',
+  KeyI: 'fwd', KeyK: 'back', KeyJ: 'left', KeyL: 'right',
+};
+
+export function render(root, app) {
+  destroy();
+  const { model } = app;
+  const ready = app.ready.fly;
+  if (!ready.ok) {
+    root.innerHTML = `<section class="panel sim-locked">
+      <h3>還不能起飛</h3>
+      <p>${ready.reason}</p>
+      <p class="muted">流程：組裝除螺旋槳外的零件 → 冒煙測試 → 馬達方向測試（不裝槳）→ 裝上螺旋槳 → 起飛。</p>
+      <div class="btn-row"><button class="btn" data-go="build">前往組裝</button><button class="btn ghost" data-go="checks">前往通電檢查</button></div>
+    </section>`;
+    root.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g) app.goto(g.dataset.go); });
+    return;
+  }
+
+  root.innerHTML = `<div class="sim-layout">
+    <div class="sim-canvas-wrap"><canvas id="sim" tabindex="0" aria-label="飛行模擬畫面"></canvas>
+      <div class="sim-msg" id="simmsg"></div></div>
+    <aside class="panel sim-side">
+      <div class="btn-row wrap">
+        <button class="btn" data-act="arm">解鎖／上鎖</button>
+        <button class="btn ghost" data-act="view">視角：<span id="viewname">第三人稱</span></button>
+        <button class="btn ghost" data-act="alt">定高：<span id="altname"></span></button>
+        ${model.vtol ? '<button class="btn warn" data-act="trans">轉換（T）</button>' : ''}
+        <button class="btn ghost" data-act="reset">重置</button>
+      </div>
+      <label class="field"><span>油門 <strong id="thrval"></strong></span><input type="range" id="thr" min="0" max="100" step="1" /></label>
+      <table class="keys">
+        <tr><td><kbd>W</kbd>／<kbd>S</kbd></td><td>油門（輕點 ±5%，按住連續）</td></tr>
+        <tr><td><kbd>A</kbd>／<kbd>D</kbd></td><td>偏航（轉向）</td></tr>
+        <tr><td><kbd>↑↓←→</kbd> 或 <kbd>IJKL</kbd></td><td>俯仰／橫滾</td></tr>
+        <tr><td><kbd>空白</kbd></td><td>解鎖／上鎖</td></tr>
+        <tr><td><kbd>X</kbd></td><td>油門歸零</td></tr>
+        <tr><td><kbd>V</kbd>／<kbd>H</kbd>／<kbd>R</kbd></td><td>視角／定高／重置</td></tr>
+        ${model.vtol ? '<tr><td><kbd>T</kbd></td><td>多旋翼 ⇄ 固定翼轉換</td></tr>' : ''}
+      </table>
+      <div class="telemetry" id="tele"></div>
+      <p class="hint">${model.vtol ? 'VTOL：先定高爬升到 10 m 以上再按 T 轉換，空速超過失速速度 1.2 倍後升力馬達停轉。' : '定高模式下油門 50% 為維持高度；關閉定高則是直接油門。'}</p>
+    </aside>
+  </div>`;
+
+  const canvas = root.querySelector('#sim');
+  const ctx = canvas.getContext('2d');
+  const scene = buildScene(model);
+  const design = designFor(model, app.sel);
+  const mass = fullWeight(model, app.sel);
+  let sim = createSim(model, design, mass);
+  let fpv = false;
+  const keys = new Set();
+  const camState = { yaw: 0 };
+  let msgTimer;
+
+  const say = (m) => {
+    const el = root.querySelector('#simmsg');
+    el.textContent = m; el.classList.add('show');
+    clearTimeout(msgTimer); msgTimer = setTimeout(() => el.classList.remove('show'), 1800);
+  };
+  const reset = () => { sim = createSim(model, design, mass, { altHold: sim.altHold }); camState.yaw = 0; say('已重置'); };
+  const actions = {
+    arm: () => say(arm(sim)),
+    view: () => { fpv = !fpv; root.querySelector('#viewname').textContent = fpv ? 'FPV 第一人稱' : '第三人稱'; },
+    alt: () => { if (sim.armed) return say('上鎖後才能切換定高'); sim.altHold = !sim.altHold; say(sim.altHold ? '定高模式：油門 50% 維持高度' : '直接油門模式'); },
+    trans: () => say(toggleTransition(sim)),
+    reset,
+    cut: () => sim.throttle.set(0),
+  };
+
+  const onKey = (e, down) => {
+    if (e.target.matches('input, select, textarea') && e.target.id !== 'thr') return;
+    const k = KEYMAP[e.code];
+    const now = performance.now() / 1000;
+    if (k) {
+      e.preventDefault();
+      if (down) {
+        keys.add(k);
+        if (k === 'thrUp') sim.throttle.press('up', now);
+        if (k === 'thrDown') sim.throttle.press('down', now);
+      } else {
+        keys.delete(k);
+        if (k === 'thrUp') sim.throttle.release('up');
+        if (k === 'thrDown') sim.throttle.release('down');
+      }
+      return;
+    }
+    if (!down || e.repeat) return;
+    const map = { Space: 'arm', KeyV: 'view', KeyH: 'alt', KeyR: 'reset', KeyX: 'cut', KeyT: 'trans' };
+    if (map[e.code] && (map[e.code] !== 'trans' || model.vtol)) { e.preventDefault(); actions[map[e.code]](); }
+  };
+  const kd = (e) => onKey(e, true), ku = (e) => onKey(e, false);
+  window.addEventListener('keydown', kd);
+  window.addEventListener('keyup', ku);
+  const blur = () => { keys.clear(); sim.throttle.release('up'); sim.throttle.release('down'); };
+  window.addEventListener('blur', blur);
+  cleanup.push(() => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', blur); clearTimeout(msgTimer); });
+
+  root.addEventListener('click', (e) => { const a = e.target.closest('[data-act]')?.dataset.act; if (a) { actions[a](); canvas.focus(); } });
+  const thr = root.querySelector('#thr');
+  thr.addEventListener('input', () => sim.throttle.set(thr.value / 100));
+
+  const resize = () => {
+    const r = canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.width * 9 / 16 * dpr);
+    canvas.style.height = `${r.width * 9 / 16}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener('resize', resize);
+  cleanup.push(() => window.removeEventListener('resize', resize));
+
+  let last = performance.now();
+  let acc = 0;
+  let teleT = 0;
+  const DT = 1 / 120;
+  const frame = (tms) => {
+    const dtReal = Math.min(0.1, (tms - last) / 1000);
+    last = tms;
+    const now = tms / 1000;
+    sim.throttle.update(dtReal, now);
+    const input = {
+      pitch: (keys.has('fwd') ? 1 : 0) - (keys.has('back') ? 1 : 0),
+      roll: (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0),
+      yaw: (keys.has('yawR') ? 1 : 0) - (keys.has('yawL') ? 1 : 0),
+    };
+    acc += dtReal;
+    while (acc >= DT) { step(sim, input, DT); acc -= DT; }
+
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    let cam;
+    if (fpv) {
+      const tilt = ((model.sim?.fpvTilt ?? 20) * Math.PI) / 180;
+      cam = makeCamera([sim.pos[0], sim.pos[1] + 0.05, sim.pos[2]], sim.yaw, sim.pitch - tilt, sim.roll, 110, w, h);
+    } else {
+      const size = Math.max(0.15, model.wheelbase / 1000);
+      const dist = 1.2 + size * 5, height = 0.4 + size * 3.2;
+      let dy = sim.yaw - camState.yaw;
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      camState.yaw += dy * Math.min(1, dtReal * 3);
+      const f = forwardVec(camState.yaw);
+      const cpos = [sim.pos[0] - f[0] * dist, Math.max(0.3, sim.pos[1] + height), sim.pos[2] - f[2] * dist];
+      const pitch = Math.atan2(cpos[1] - sim.pos[1], dist) * 0.8;
+      cam = makeCamera(cpos, camState.yaw, pitch, 0, 70, w, h);
+    }
+    drawWorld(ctx, cam, scene, sim, { ground: model.id === 'agri' ? '#7a8f3c' : undefined });
+    if (!fpv) drawDrone(ctx, cam, sim);
+    drawOsd(ctx, w, h, sim, fpv, fpv ? cam : null);
+
+    teleT += dtReal;
+    if (teleT > 0.15) {
+      teleT = 0;
+      if (document.activeElement !== thr) thr.value = Math.round(sim.throttle.value * 100);
+      root.querySelector('#thrval').textContent = `${Math.round(sim.throttle.value * 100)}%`;
+      root.querySelector('#altname').textContent = sim.altHold ? '開' : '關';
+      const t = sim.telemetry;
+      root.querySelector('#tele').innerHTML = `
+        <div><span>電池電壓</span><strong>${t.voltage.toFixed(2)} V</strong></div>
+        <div><span>壓降 sag</span><strong>${(t.sag ?? 0).toFixed(2)} V</strong></div>
+        <div><span>電流</span><strong>${t.current.toFixed(1)} A</strong></div>
+        <div><span>剩餘電量</span><strong>${(sim.soc * 100).toFixed(0)}%</strong></div>
+        <div><span>推力</span><strong>${(t.thrustG / 1000).toFixed(2)} kg</strong></div>
+        <div><span>最高速度</span><strong>${(sim.maxSpeed * 3.6).toFixed(0)} km/h</strong></div>`;
+    }
+    raf = requestAnimationFrame(frame);
+  };
+  raf = requestAnimationFrame(frame);
+  canvas.focus();
+}
