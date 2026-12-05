@@ -1,0 +1,280 @@
+// 14 種教學機型。零件的 w 可為數字（克）或 'motor' | 'prop' | 'battery' | 'esc'，
+// 表示重量取自設計計算機目前選擇的零件；qty 為 'motors' 時數量等於馬達數。
+
+const part = (id, name, w, deps = [], extra = {}) => ({ id, name, w, deps, ...extra });
+
+/** 一般 FPV 穿越機（4 合 1 電調疊層）零件清單 */
+function fpvParts({ frameW, frameName, fcName = '飛控 F7', rxName = 'ELRS 2.4GHz 接收機', camName = 'FPV 攝影機', vtxName = '數位圖傳 VTX', gps = false, extras = [] }) {
+  return [
+    part('frame', frameName, frameW, [], { cat: 'frame', tip: '先檢查碳纖維板邊緣是否倒角，避免割線。' }),
+    part('motors', '馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor', tip: '馬達螺絲不可過長，否則會頂到線圈造成短路。' }),
+    part('esc', '4 合 1 電調', 'esc', ['frame'], { cat: 'esc', electrical: true, tip: '用減震膠柱固定，馬達線剪到適當長度再焊。' }),
+    part('fc', fcName, 8, ['esc'], { cat: 'fc', electrical: true, tip: '飛控箭頭朝機頭，與電調用排線連接。' }),
+    part('rx', rxName, 1.5, ['fc'], { cat: 'rx', electrical: true, tip: '接收機 TX 接飛控 RX、RX 接 TX（交叉接）。' }),
+    part('cam', camName, 6, ['frame', 'fc'], { cat: 'cam', electrical: true, tip: '鏡頭上仰角依飛行速度調整，自由式約 25–35°。' }),
+    part('vtx', vtxName, 9, ['fc'], { cat: 'vtx', electrical: true, tip: '圖傳天線未接上前絕對不可通電，會燒毀功放。' }),
+    part('antenna', '圖傳天線', 4, ['vtx'], { cat: 'ant', tip: '左右旋極化需與眼鏡一致。' }),
+    ...(gps ? [part('gps', 'GPS 模組', 9, ['fc'], { cat: 'gps', electrical: true, tip: 'GPS 遠離圖傳天線以減少干擾。' })] : []),
+    ...extras,
+    part('props', '螺旋槳', 'prop', ['motors'], { qty: 'motors', cat: 'prop', tip: '依馬達轉向安裝正反槳，最後才裝。' }),
+    part('battery', '電池', 'battery', ['esc', 'frame'], { cat: 'battery', electrical: true, tip: '束帶要穿過電池墊，避免飛行中甩出。' }),
+  ];
+}
+
+/** 大型多旋翼（分離式電調、飛控 + GPS、配電板） */
+function heavyParts({ frameW, frameName, escW, fcName = '飛控（ArduPilot）', payload = [], extras = [] }) {
+  return [
+    part('frame', frameName, frameW, [], { cat: 'frame', tip: '機臂鎖緊後檢查是否有晃動。' }),
+    part('motors', '馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor', tip: '馬達底座螺絲上螺絲膠。' }),
+    part('pdb', '配電板與電源模組', 45, ['frame'], { cat: 'pdb', electrical: true, tip: '電源模組量測電壓電流並回報飛控。' }),
+    part('esc', '分離式電調', 'esc', ['frame', 'pdb'], { qty: 'motors', cat: 'esc', electrical: true, unitW: escW, tip: '每顆電調裝在機臂下方，利用槳下氣流散熱。' }),
+    part('fc', fcName, 40, ['pdb'], { cat: 'fc', electrical: true, tip: '飛控需裝在減震座上，箭頭朝前。' }),
+    part('gps', 'GPS／羅盤', 35, ['fc'], { cat: 'gps', electrical: true, tip: '羅盤要遠離電源線，避免磁干擾。' }),
+    part('rx', '遙控接收機與數傳', 25, ['fc'], { cat: 'rx', electrical: true, tip: '數傳讓地面站即時看到飛行資料。' }),
+    ...extras,
+    ...payload,
+    part('props', '螺旋槳', 'prop', ['motors'], { qty: 'motors', cat: 'prop', tip: '大槳務必平衡，振動會影響飛控。' }),
+    part('battery', '電池', 'battery', ['pdb', 'frame'], { cat: 'battery', electrical: true, tip: '大電流接頭（XT90／AS150）需確實插到底。' }),
+  ];
+}
+
+const FPV_OPTS = {
+  battery: ['b4s1300', 'b4s1500', 'b6s1100', 'b6s1300', 'b6s1300lc', 'b6s1800'],
+  motor: ['m2207', 'm2207h', 'm2306'],
+  prop: ['p5040', 'p5143', 'p5150', 'p6035'],
+};
+
+export const MODELS = [
+  {
+    id: 'fpv5', name: '5 吋自由式穿越機', short: '5" 自由式', category: 'FPV', layout: 'quadx', motorCount: 4, wheelbase: 225,
+    firmware: 'betaflight', minTw: 6, avionicsA: 0.6,
+    summary: '最常見的 FPV 穿越機：6S、2207 馬達、5 吋三葉槳。推重比通常超過 8:1，適合花式動作。',
+    esc: { name: '4 合 1 電調 45A', ratingA: 45, w: 15 },
+    options: FPV_OPTS, defaults: { battery: 'b6s1300', motor: 'm2207', prop: 'p5143' },
+    parts: fpvParts({ frameW: 120, frameName: '5 吋碳纖機架' }),
+    sim: { drag: 0.35, maxAngle: 55, yawRate: 220, fpvTilt: 30 },
+  },
+  {
+    id: 'race5', name: '5 吋競速機', short: '5" 競速', category: 'FPV', layout: 'quadx', motorCount: 4, wheelbase: 215,
+    firmware: 'betaflight', minTw: 7, avionicsA: 0.5,
+    summary: '為速度最佳化的輕量機架與高 KV 馬達，常用 4S 高 C 電池與類比圖傳以降低延遲。',
+    esc: { name: '4 合 1 電調 50A', ratingA: 50, w: 14 },
+    options: FPV_OPTS, defaults: { battery: 'b4s1500', motor: 'm2306', prop: 'p5143' },
+    parts: fpvParts({ frameW: 95, frameName: '5 吋競速機架', vtxName: '類比圖傳 VTX', camName: '類比 FPV 攝影機' }),
+    sim: { drag: 0.3, maxAngle: 65, yawRate: 260, fpvTilt: 40 },
+  },
+  {
+    id: 'whoop', name: 'Tiny Whoop 65mm', short: 'Tiny Whoop', category: '微型', layout: 'quadx', motorCount: 4, wheelbase: 65,
+    firmware: 'betaflight', minTw: 2.5, avionicsA: 0.35,
+    summary: '涵道保護的 1S 室內微型機，飛控、電調、接收機與圖傳整合在一片 AIO 板上，撞了也不怕。',
+    esc: { name: 'AIO 板載電調 5A', ratingA: 5, w: 0 },
+    options: { battery: ['b1s250', 'b1s300', 'b1s450'], motor: ['m0702', 'm0802'], prop: ['p31', 'p35'] },
+    defaults: { battery: 'b1s300', motor: 'm0802', prop: 'p31' },
+    parts: [
+      part('frame', '65mm 涵道機架', 4.5, [], { cat: 'frame', tip: '涵道保護槳葉也保護家具。' }),
+      part('motors', '馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor', tip: '微型馬達用插頭連接，注意方向。' }),
+      part('aio', 'AIO 飛控（含電調／接收機）', 3.2, ['frame'], { cat: 'fc', electrical: true, isEsc: true, tip: 'AIO 板把飛控、電調、接收機整合在一起。' }),
+      part('cam', '一體式攝影機＋圖傳', 3.5, ['aio'], { cat: 'cam', electrical: true, tip: '一體式攝影機同時負責圖傳。' }),
+      part('canopy', '頂罩', 1.5, ['cam'], { cat: 'frame', tip: '頂罩固定攝影機角度。' }),
+      part('props', '螺旋槳', 'prop', ['motors'], { qty: 'motors', cat: 'prop', tip: '微型槳用指甲按壓到底。' }),
+      part('battery', '電池', 'battery', ['aio'], { cat: 'battery', electrical: true, tip: '1S 電池接頭 BT2.0 或 PH2.0。' }),
+    ],
+    sim: { drag: 0.9, maxAngle: 40, yawRate: 180, fpvTilt: 10 },
+  },
+  {
+    id: 'tooth', name: '2.5 吋牙籤機', short: '牙籤機', category: '微型', layout: 'quadx', motorCount: 4, wheelbase: 110,
+    firmware: 'betaflight', minTw: 4, avionicsA: 0.4,
+    summary: '細長機臂、無涵道的超輕量機，2S 電池即可在戶外靈活飛行。',
+    esc: { name: 'AIO 板載電調 12A', ratingA: 12, w: 0 },
+    options: { battery: ['b2s450', 'b3s450'], motor: ['m1103', 'm1204'], prop: ['p2520', 'p2530'] },
+    defaults: { battery: 'b2s450', motor: 'm1204', prop: 'p2520' },
+    parts: [
+      part('frame', '牙籤機架', 14, [], { cat: 'frame' }),
+      part('motors', '馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor' }),
+      part('aio', 'AIO 飛控（含 12A 電調）', 5, ['frame'], { cat: 'fc', electrical: true, isEsc: true }),
+      part('rx', 'ELRS 接收機', 0.6, ['aio'], { cat: 'rx', electrical: true }),
+      part('cam', '奈米攝影機', 2.5, ['aio'], { cat: 'cam', electrical: true }),
+      part('vtx', '圖傳 VTX', 2, ['aio'], { cat: 'vtx', electrical: true }),
+      part('props', '螺旋槳', 'prop', ['motors'], { qty: 'motors', cat: 'prop' }),
+      part('battery', '電池', 'battery', ['aio'], { cat: 'battery', electrical: true }),
+    ],
+    sim: { drag: 0.55, maxAngle: 50, yawRate: 220, fpvTilt: 20 },
+  },
+  {
+    id: 'cine3', name: '3 吋涵道空拍機 Cinewhoop', short: 'Cinewhoop', category: 'FPV', layout: 'quadx', motorCount: 4, wheelbase: 142,
+    firmware: 'betaflight', minTw: 3, avionicsA: 0.8,
+    summary: '涵道包覆的 3 吋機，可背運動相機近距離拍攝人物與室內，飛行平穩為主。',
+    esc: { name: '4 合 1 電調 25A', ratingA: 25, w: 8 },
+    options: { battery: ['b4s650', 'b4s850', 'b6s850'], motor: ['m1404', 'm1504'], prop: ['p3018', 'p3030'] },
+    defaults: { battery: 'b4s850', motor: 'm1404', prop: 'p3018' },
+    parts: fpvParts({ frameW: 95, frameName: '3 吋涵道機架', extras: [part('camera', '運動相機（裸機）', 62, ['frame'], { cat: 'payload', tip: '相機重量會顯著縮短飛行時間。' })] }),
+    sim: { drag: 0.8, maxAngle: 35, yawRate: 150, fpvTilt: 15 },
+  },
+  {
+    id: 'lr7', name: '7 吋長程機', short: '7" 長程', category: 'FPV', layout: 'quadx', motorCount: 4, wheelbase: 315,
+    firmware: 'betaflight', minTw: 3, avionicsA: 0.9,
+    summary: '低 KV 馬達配 7 吋槳追求效率，搭配 GPS 救援模式，可用鋰離子電池飛 20 分鐘以上。',
+    esc: { name: '4 合 1 電調 50A', ratingA: 50, w: 16 },
+    options: { battery: ['b6s1800', 'b6s4000li', 'b6s8000li'], motor: ['m2806'], prop: ['p6035', 'p7035', 'p7040'] },
+    defaults: { battery: 'b6s1800', motor: 'm2806', prop: 'p7035' },
+    parts: fpvParts({ frameW: 185, frameName: '7 吋長程機架', gps: true }),
+    sim: { drag: 0.3, maxAngle: 45, yawRate: 160, fpvTilt: 20 },
+  },
+  {
+    id: 'trainer', name: '450mm 教學四軸', short: '450 教學機', category: '教學', layout: 'quadx', motorCount: 4, wheelbase: 450,
+    firmware: 'ardupilot', minTw: 2, avionicsA: 0.8,
+    summary: '經典 450mm 教學機架，3S 電池、10 吋槳，用來學習 ArduPilot 自穩、定高與 GPS 定點。',
+    esc: { name: '分離式電調 30A', ratingA: 30, w: 25 },
+    options: { battery: ['b3s2200', 'b3s3300'], motor: ['m2212'], prop: ['p8045', 'p9045', 'p1045'] },
+    defaults: { battery: 'b3s3300', motor: 'm2212', prop: 'p1045' },
+    parts: heavyParts({ frameW: 280, frameName: '450mm 機架（含整合配電板）', escW: 25 }),
+    sim: { drag: 0.6, maxAngle: 30, yawRate: 90, fpvTilt: 0 },
+  },
+  {
+    id: 'mapping', name: '10 吋測繪機', short: '測繪機', category: '工業', layout: 'quadx', motorCount: 4, wheelbase: 650,
+    firmware: 'ardupilot', minTw: 2, avionicsA: 1.2,
+    summary: '自動航線拍攝正射影像，搭配 RTK GPS 與 2400 萬像素相機，產生公分級地圖。',
+    esc: { name: '分離式電調 60A', ratingA: 60, w: 50 },
+    options: { battery: ['b6s5200', 'b6s10000'], motor: ['m3110'], prop: ['p1045', 'p1050', 'p1155'] },
+    defaults: { battery: 'b6s10000', motor: 'm3110', prop: 'p1045' },
+    parts: heavyParts({ frameW: 620, frameName: '650mm 碳管機架', escW: 50, payload: [
+      part('rtk', 'RTK GPS 模組', 60, ['fc'], { cat: 'gps', electrical: true, tip: 'RTK 需要地面基站或 NTRIP 修正。' }),
+      part('camera', '測繪相機', 300, ['frame'], { cat: 'payload', tip: '鏡頭垂直朝下，快門與飛控觸發連線。' }),
+    ] }),
+    sim: { drag: 0.7, maxAngle: 30, yawRate: 70, fpvTilt: 0 },
+  },
+  {
+    id: 'cinex8', name: 'X8 同軸電影載重機', short: 'X8 電影機', category: '工業', layout: 'x8coax', motorCount: 8, wheelbase: 800,
+    firmware: 'ardupilot', minTw: 2, avionicsA: 1.5, thrustEff: 0.86,
+    summary: '四支機臂上下各一顆馬達（共 8 顆），可背電影機與三軸雲台；單顆馬達失效仍能安全降落。下層槳在上層槳的下洗氣流中，效率約損失 14%。',
+    esc: { name: '分離式電調 50A', ratingA: 50, w: 40 },
+    options: { battery: ['b6s10000', 'b6s16000', 'b6s22000'], motor: ['m3110', 'm4114', 'm5010'], prop: ['p1240', 'p1340', 'p1550', 'p1655'] },
+    defaults: { battery: 'b6s22000', motor: 'm4114', prop: 'p1550' },
+    parts: heavyParts({ frameW: 1900, frameName: 'X8 碳管機架', escW: 40, payload: [
+      part('gimbal', '三軸雲台', 900, ['frame'], { cat: 'payload', tip: '雲台重心要調平。' }),
+      part('camera', '電影攝影機', 2300, ['gimbal'], { cat: 'payload', tip: '相機鎖上雲台後再調整重心。' }),
+    ] }),
+    sim: { drag: 0.9, maxAngle: 30, yawRate: 60, fpvTilt: 0 },
+  },
+  {
+    id: 'delivery', name: '物流配送無人機', short: '配送機', category: '工業', layout: 'quadx', motorCount: 4, wheelbase: 1100,
+    firmware: 'ardupilot', minTw: 1.8, avionicsA: 1.5,
+    summary: '配備絞盤與貨艙，於目的地上空懸停並垂降包裹，飛控需雙 GPS 與降落傘備援。',
+    esc: { name: '分離式電調 60A', ratingA: 60, w: 70 },
+    options: { battery: ['b6s16000', 'b6s22000', 'b12s16000'], motor: ['m4114', 'm5010'], prop: ['p1550', 'p1655', 'p1880'] },
+    defaults: { battery: 'b6s22000', motor: 'm4114', prop: 'p1655' },
+    parts: heavyParts({ frameW: 2400, frameName: '1100mm 摺疊機架', escW: 70, payload: [
+      part('winch', '包裹絞盤', 380, ['fc'], { cat: 'payload', electrical: true, tip: '絞盤由飛控伺服通道觸發。' }),
+      part('chute', '降落傘', 420, ['fc'], { cat: 'payload', electrical: true, tip: '失控時自動彈出。' }),
+      part('parcel', '包裹（2 kg）', 2000, ['winch'], { cat: 'payload', tip: '貨物重心要在機體中心正下方。' }),
+    ] }),
+    sim: { drag: 0.9, maxAngle: 25, yawRate: 50, fpvTilt: 0 },
+  },
+  {
+    id: 'agri', name: '農業噴灑六軸', short: '農業六軸', category: '工業', layout: 'hex6x', motorCount: 6, wheelbase: 1950,
+    firmware: 'ardupilot', minTw: 1.6, avionicsA: 3,
+    summary: '30 吋槳六軸機帶 10 公升藥箱，以 12S 高壓電池驅動，搭配雷達仿地與 RTK 規劃噴灑航線。',
+    esc: { name: '動力套件內建電調 80A', ratingA: 80, w: 0 },
+    options: { battery: ['b12s16000', 'b12s22000', 'b14s30000'], motor: ['m8120', 'm9235'], prop: ['p3011', 'p3410'] },
+    defaults: { battery: 'b12s22000', motor: 'm8120', prop: 'p3011' },
+    parts: heavyParts({ frameW: 9500, frameName: '六軸摺疊機架', escW: 0, payload: [
+      part('radar', '仿地雷達', 320, ['fc'], { cat: 'payload', electrical: true, tip: '雷達讓機體與作物保持固定高度。' }),
+      part('pump', '水泵與噴頭', 900, ['fc'], { cat: 'payload', electrical: true, tip: '噴頭裝在槳下，利用下洗氣流讓藥液穿透葉面。' }),
+      part('tank', '藥箱（裝滿 10 L）', 11000, ['pump'], { cat: 'payload', tip: '液體晃動會影響穩定，藥箱內有防浪板。' }),
+    ] }),
+    sim: { drag: 1.1, maxAngle: 20, yawRate: 45, fpvTilt: 0 },
+  },
+  {
+    id: 'vtol', name: '垂直起降固定翼 VTOL', short: 'VTOL', category: '工業', layout: 'quadplane', motorCount: 4, wheelbase: 1000,
+    firmware: 'ardupilot', minTw: 1.6, avionicsA: 1.5,
+    summary: 'Quadplane 構型：四顆升力馬達負責垂直起降與懸停，轉換後由後推馬達提供前進推力、機翼產生升力。巡航時升力馬達停轉，所以續航遠長於同重量的多旋翼。',
+    esc: { name: '分離式電調 50A', ratingA: 50, w: 45 },
+    options: { battery: ['b6s10000', 'b6s16000'], motor: ['m3515', 'm4114'], prop: ['p1340', 'p1550'] },
+    defaults: { battery: 'b6s16000', motor: 'm4114', prop: 'p1550' },
+    vtol: { pusher: 'm4120', pusherProp: 'p1308', wingAreaM2: 0.62, cl: 0.9, cruiseSpeed: 22, liftToDrag: 12, stallSpeed: 13 },
+    parts: heavyParts({ frameW: 1800, frameName: '機身與尾翼', escW: 45, extras: [
+      part('wings', '主翼（2.2 m 翼展）', 900, ['frame'], { cat: 'frame', tip: '主翼插銷與翼管要鎖緊，翼根接上伺服延長線。' }),
+      part('booms', '升力馬達支臂', 260, ['wings'], { cat: 'frame', tip: '支臂與機翼平行，馬達要垂直。' }),
+      part('servos', '舵面伺服機', 120, ['wings', 'fc'], { cat: 'esc', electrical: true, tip: '上電前先確認舵面中立。' }),
+      part('pusher', '後推馬達與電調', 260, ['frame', 'pdb'], { cat: 'motor', electrical: true, tip: '後推槳與尾翼保持安全距離。' }),
+      part('airspeed', '空速計', 15, ['fc'], { cat: 'gps', electrical: true, tip: '空速計決定何時完成轉換，皮托管要朝前且不可堵塞。' }),
+    ] }).map((p) => (p.id === 'motors' ? { ...p, name: '升力馬達', deps: ['booms'] } : p)),
+    sim: { drag: 0.5, maxAngle: 25, yawRate: 50, fpvTilt: 0 },
+  },
+  {
+    id: 'crazyflie', name: 'Crazyflie 開源微型機', short: 'Crazyflie', category: '教學', layout: 'quadx', motorCount: 4, wheelbase: 92,
+    firmware: 'crazyflie', minTw: 1.6, avionicsA: 0.15,
+    summary: '27 公克的開源研究平台：電路板本身就是機架，馬達由 MOSFET 直接驅動有刷空心杯馬達，可用 Python 程式控制與加裝擴充板（例如光流定位）。',
+    esc: { name: '板載 MOSFET（有刷）', ratingA: 2, w: 0 },
+    options: { battery: ['b1s250', 'b1s300'], motor: ['m716'], prop: ['p45', 'p31'] },
+    defaults: { battery: 'b1s250', motor: 'm716', prop: 'p45' },
+    parts: [
+      part('pcb', '主板（即機架與飛控）', 9.5, [], { cat: 'fc', electrical: true, isEsc: true, tip: '主板四角就是馬達座的連接點。' }),
+      part('mounts', '馬達座', 2, ['pcb'], { cat: 'frame', tip: '馬達座插入主板四角的孔。' }),
+      part('motors', '有刷馬達', 'motor', ['mounts'], { qty: 'motors', cat: 'motor', tip: '馬達線插入主板的馬達插座。' }),
+      part('deck', '光流定位擴充板', 1.6, ['pcb'], { cat: 'gps', electrical: true, tip: '擴充板讓機體在室內也能自動定點。' }),
+      part('props', '螺旋槳', 'prop', ['motors'], { qty: 'motors', cat: 'prop', tip: 'A／B 槳依馬達轉向安裝。' }),
+      part('battery', '電池', 'battery', ['pcb'], { cat: 'battery', electrical: true, tip: '電池放在主板與擴充板之間。' }),
+    ],
+    sim: { drag: 1, maxAngle: 25, yawRate: 120, fpvTilt: 0 },
+  },
+  {
+    id: 'esp32', name: 'ESP32-C3 自製 Wi-Fi 微型機', short: 'ESP32 微型機', category: '教學', layout: 'quadx', motorCount: 4, wheelbase: 100,
+    firmware: 'espdrone', minTw: 1.6, avionicsA: 0.2,
+    summary: '用 ESP32-C3 開發板自製的微型機，以手機或電腦透過 Wi-Fi 控制，學習 PID 與韌體開發的入門專案。',
+    esc: { name: 'MOSFET 驅動（有刷）', ratingA: 4, w: 0 },
+    options: { battery: ['b1s600', 'b1s1000'], motor: ['m8520'], prop: ['p55'] },
+    defaults: { battery: 'b1s600', motor: 'm8520', prop: 'p55' },
+    parts: [
+      part('frame', '3D 列印機架', 9, [], { cat: 'frame', tip: '機架列印時填充 30% 以上。' }),
+      part('board', 'ESP32-C3 飛控板', 6, ['frame'], { cat: 'fc', electrical: true, tip: '板上有 IMU（MPU6050），箭頭朝機頭。' }),
+      part('mosfet', 'MOSFET 馬達驅動', 1.5, ['board'], { cat: 'esc', electrical: true, isEsc: true, tip: '每顆有刷馬達需要一個 MOSFET 與續流二極體。' }),
+      part('motors', '有刷馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor' }),
+      part('props', '螺旋槳', 'prop', ['motors'], { qty: 'motors', cat: 'prop' }),
+      part('battery', '電池', 'battery', ['board'], { cat: 'battery', electrical: true }),
+    ],
+    sim: { drag: 1, maxAngle: 25, yawRate: 100, fpvTilt: 0 },
+  },
+];
+
+export const MODEL_BY_ID = Object.fromEntries(MODELS.map((m) => [m.id, m]));
+
+/** 馬達配置：角度為自機頭順時針（度），dir 為俯視轉向，num 為韌體馬達編號。 */
+export const LAYOUTS = {
+  quadx: {
+    betaflight: [
+      { num: 1, angle: 135, dir: 'CW' }, { num: 2, angle: 45, dir: 'CCW' },
+      { num: 3, angle: 225, dir: 'CCW' }, { num: 4, angle: 315, dir: 'CW' },
+    ],
+    ardupilot: [
+      { num: 1, angle: 45, dir: 'CCW' }, { num: 2, angle: 225, dir: 'CCW' },
+      { num: 3, angle: 315, dir: 'CW' }, { num: 4, angle: 135, dir: 'CW' },
+    ],
+    crazyflie: [
+      { num: 1, angle: 45, dir: 'CCW' }, { num: 2, angle: 135, dir: 'CW' },
+      { num: 3, angle: 225, dir: 'CCW' }, { num: 4, angle: 315, dir: 'CW' },
+    ],
+  },
+  hex6x: {
+    ardupilot: [
+      { num: 1, angle: 90, dir: 'CW' }, { num: 2, angle: 270, dir: 'CCW' },
+      { num: 3, angle: 330, dir: 'CW' }, { num: 4, angle: 150, dir: 'CCW' },
+      { num: 5, angle: 30, dir: 'CCW' }, { num: 6, angle: 210, dir: 'CW' },
+    ],
+  },
+  x8coax: {
+    ardupilot: [
+      { num: 1, angle: 45, dir: 'CCW', level: 'top' }, { num: 2, angle: 315, dir: 'CW', level: 'top' },
+      { num: 3, angle: 225, dir: 'CCW', level: 'top' }, { num: 4, angle: 135, dir: 'CW', level: 'top' },
+      { num: 5, angle: 315, dir: 'CCW', level: 'bottom' }, { num: 6, angle: 45, dir: 'CW', level: 'bottom' },
+      { num: 7, angle: 135, dir: 'CCW', level: 'bottom' }, { num: 8, angle: 225, dir: 'CW', level: 'bottom' },
+    ],
+  },
+};
+LAYOUTS.quadplane = { ardupilot: LAYOUTS.quadx.ardupilot };
+LAYOUTS.quadx.espdrone = LAYOUTS.quadx.crazyflie;
+
+export function motorLayout(model) {
+  const set = LAYOUTS[model.layout];
+  return set[model.firmware] ?? set.ardupilot ?? set.betaflight;
+}

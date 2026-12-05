@@ -1,0 +1,206 @@
+// 依設計計算機的選擇產生韌體設定，並提供一個可互動的 CLI 模擬器。
+// Betaflight / INAV 使用 `set x = y` 語法；ArduPilot 使用 `param set X V`；
+// Crazyflie / ESP-Drone 使用 `param set group.name value`。
+
+import { CHEMISTRY } from './data/catalog.js';
+import { operatingPoint } from './physics.js';
+
+const MIXER = { quadx: 'QUADX', hex6x: 'HEX6X', x8coax: 'OCTOX8', quadplane: 'QUADX' };
+
+/** 找出讓每路電流不超過電調額定的最大輸出比例（%）。 */
+export function safeOutputLimit(design) {
+  const full = operatingPoint(design, 1, 1);
+  if (full.motorA <= design.esc.ratingA) return 100;
+  let lo = 0.1, hi = 1;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (operatingPoint(design, mid, 1).motorA <= design.esc.ratingA) lo = mid; else hi = mid;
+  }
+  return Math.floor(lo * 100);
+}
+
+function connectorFor(amps) {
+  if (amps <= 8) return 'PH2.0／BT2.0';
+  if (amps <= 30) return 'XT30';
+  if (amps <= 60) return 'XT60';
+  if (amps <= 90) return 'XT90';
+  return 'AS150';
+}
+export { connectorFor };
+
+/** 產生參數表：[{ key, value, comment }] */
+export function generateParams(model, design, report) {
+  const b = design.battery;
+  const chem = CHEMISTRY[b.chem];
+  const cells = b.cells;
+  const hoverThr = report.hover ? report.hover.throttle : 0.5;
+  const limit = safeOutputLimit(design);
+  const fw = model.firmware;
+  const P = [];
+  const add = (key, value, comment = '') => P.push({ key, value: String(value), comment });
+
+  if (fw === 'betaflight') {
+    const small = design.prop.d < 3;
+    add('mixer', MIXER[model.layout], `${model.motorCount} 軸混控`);
+    add('serialrx_provider', 'CRSF', 'ELRS 接收機使用 CRSF 協定');
+    add('motor_pwm_protocol', small ? 'DSHOT300' : 'DSHOT600', '數位電調協定');
+    add('dshot_bidir', 'ON', '雙向 DShot：RPM 濾波需要');
+    add('motor_poles', design.motor.w < 5 ? 12 : 14, '馬達磁極數');
+    add('yaw_motors_reversed', 'OFF', 'OFF＝槳內轉（props in）');
+    add('vbat_max_cell_voltage', Math.round(chem.full * 100), `滿電 ${chem.full} V/cell`);
+    add('vbat_warning_cell_voltage', Math.round((chem.empty + 0.2) * 100), '低電壓警告');
+    add('vbat_min_cell_voltage', Math.round(chem.empty * 100), '最低電壓');
+    add('bat_capacity', b.mAh, 'mAh，OSD 用量顯示');
+    add('motor_output_limit', limit, limit < 100 ? `限制輸出以免超過電調 ${design.esc.ratingA} A` : '不限制');
+    add('throttle_limit_type', 'OFF');
+    add('small_angle', 180, '允許任何角度解鎖（自由式翻轉後重新起飛）');
+    add('osd_vbat_pos', 2433, 'OSD 顯示電池電壓');
+    add('osd_current_pos', 2465, 'OSD 顯示電流');
+    add('osd_mah_drawn_pos', 2497, 'OSD 顯示已用 mAh');
+    add('hover_throttle', Math.round(1000 + hoverThr * 1000), '估計懸停油門（us）');
+  } else if (fw === 'ardupilot') {
+    const cls = { quadx: 1, hex6x: 2, x8coax: 4, quadplane: 1 }[model.layout];
+    const pre = model.layout === 'quadplane' ? 'Q_' : '';
+    if (pre) {
+      add('Q_ENABLE', 1, '啟用 Quadplane 垂直起降');
+      add('AIRSPEED_CRUISE', model.vtol.cruiseSpeed, '巡航空速 m/s');
+      add('AIRSPEED_MIN', model.vtol.stallSpeed + 3, '最低空速（失速 +3）');
+      add('Q_ASSIST_SPEED', model.vtol.stallSpeed, '低於此空速時升力馬達輔助');
+      add('ARSPD_TYPE', 1, '類比空速計');
+    }
+    add(`${pre}FRAME_CLASS`, cls, { 1: '四軸', 2: '六軸', 4: 'X8 同軸八軸' }[cls]);
+    add(`${pre}FRAME_TYPE`, 1, 'X 型');
+    const mot = pre ? 'Q_M_' : 'MOT_';
+    add(`${mot}PWM_TYPE`, design.esc.ratingA >= 40 ? 6 : 0, design.esc.ratingA >= 40 ? 'DShot600' : '一般 PWM');
+    add(`${mot}BAT_VOLT_MAX`, (cells * chem.full).toFixed(1), '推力補償上限');
+    add(`${mot}BAT_VOLT_MIN`, (cells * chem.empty).toFixed(1), '推力補償下限');
+    add(`${mot}THST_HOVER`, hoverThr.toFixed(2), '懸停油門（由計算機估計）');
+    add('BATT_MONITOR', 4, '類比電壓與電流');
+    add('BATT_CAPACITY', b.mAh, 'mAh');
+    add('BATT_LOW_VOLT', (cells * (chem.empty + 0.2)).toFixed(1), '低電量觸發返航');
+    add('BATT_CRT_VOLT', (cells * chem.empty).toFixed(1), '臨界電量觸發降落');
+    add('BATT_FS_LOW_ACT', 2, '2＝返航 RTL');
+    add('BATT_FS_CRT_ACT', 1, '1＝原地降落');
+    add('FS_THR_ENABLE', 1, '遙控失聯保護');
+    add('INS_HNTCH_ENABLE', 1, '諧波陷波濾波器');
+    add('INS_HNTCH_FREQ', Math.round((report.hover?.rpm ?? 6000) / 60), '懸停時馬達轉頻（Hz）');
+  } else {
+    // crazyflie / espdrone
+    add('stabilizer.estimator', 2, '2＝卡爾曼濾波（使用光流擴充板時）');
+    add('stabilizer.controller', 1, '1＝PID 控制器');
+    add('motorPowerSet.enable', 0, '1＝手動測試馬達');
+    add('pm.lowVoltage', (chem.empty + 0.2).toFixed(2), '低電壓警告');
+    add('pm.criticalLowVoltage', chem.empty.toFixed(2), '強制降落電壓');
+    add('posCtlPid.thrustBase', Math.round(hoverThr * 65535), '懸停推力基準（0–65535）');
+    add('commander.enHighLevel', 1, '允許高階指令（takeoff／goTo）');
+    if (model.firmware === 'espdrone') add('wifi.channel', 6, 'Wi-Fi AP 頻道');
+  }
+  return P;
+}
+
+export function firmwareInfo(model) {
+  return {
+    betaflight: { title: 'Betaflight CLI', prompt: '# ', save: 'save', hint: '輸入 help 查看指令；例：set motor_output_limit = 90' },
+    ardupilot: { title: 'ArduPilot 參數（MAVProxy 風格）', prompt: 'STABILIZE> ', save: 'param save', hint: '輸入 help 查看指令；例：param set BATT_CAPACITY 16000' },
+    crazyflie: { title: 'Crazyflie 參數（cfclient 風格）', prompt: 'cf> ', save: 'param persist', hint: '輸入 help 查看指令；例：param set pm.lowVoltage 3.2' },
+    espdrone: { title: 'ESP-Drone 參數控制台', prompt: 'esp> ', save: 'param persist', hint: '輸入 help 查看指令；例：param set stabilizer.controller 1' },
+  }[model.firmware];
+}
+
+/** 產生完整設定文字（diff 形式）。 */
+export function renderConfig(model, params) {
+  const fw = model.firmware;
+  const lines = [];
+  if (fw === 'betaflight') {
+    lines.push(`# ${model.name} — 由設計計算機產生`, '# diff', 'feature RX_SERIAL', 'feature TELEMETRY', 'serial 1 64 115200 57600 0 115200');
+    for (const p of params) {
+      if (p.key === 'mixer') lines.push(`mixer ${p.value}`);
+      else lines.push(`set ${p.key} = ${p.value}${p.comment ? `    # ${p.comment}` : ''}`);
+    }
+    lines.push('save');
+  } else if (fw === 'ardupilot') {
+    lines.push(`# ${model.name} — ArduPilot 參數檔（.param）`);
+    for (const p of params) lines.push(`${p.key.padEnd(18)} ${p.value}${p.comment ? `    # ${p.comment}` : ''}`);
+  } else {
+    lines.push(`# ${model.name} — Python（cflib）設定範例`, 'from cflib.crazyflie import Crazyflie', 'cf = Crazyflie()', '# ...連線後：');
+    for (const p of params) lines.push(`cf.param.set_value('${p.key}', '${p.value}')${p.comment ? `  # ${p.comment}` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 互動式 CLI。state: { params: [{key,value,comment}], dirty: bool, saved: bool }
+ * 回傳 { output: string[], state }
+ */
+export function runCommand(model, state, input) {
+  const fw = model.firmware;
+  const cmd = input.trim();
+  const out = [];
+  const params = state.params.map((p) => ({ ...p }));
+  let { dirty } = state;
+  const find = (k) => params.find((p) => p.key.toLowerCase() === k.toLowerCase());
+  if (!cmd) return { output: out, state };
+  const [head, ...rest] = cmd.split(/\s+/);
+  const h = head.toLowerCase();
+
+  if (h === 'help') {
+    if (fw === 'betaflight') out.push('指令：status、version、get <名稱>、set <名稱> = <值>、diff、dump、mixer [類型]、save、defaults、clear');
+    else out.push('指令：status、param show <名稱|*>、param set <名稱> <值>、param diff、' + (fw === 'ardupilot' ? 'param save' : 'param persist') + '、clear');
+    return { output: out, state };
+  }
+  if (h === 'clear') return { output: ['\u0000clear'], state };
+  if (h === 'status') {
+    out.push(`機型：${model.name}`, `馬達數：${model.motorCount}  混控：${MIXER[model.layout]}`, `參數：${params.length} 個${dirty ? '（有未儲存的變更）' : ''}`);
+    return { output: out, state };
+  }
+  if (h === 'version') {
+    out.push(fw === 'betaflight' ? '# Betaflight（模擬）' : `# ${firmwareInfo(model).title}（模擬）`);
+    return { output: out, state };
+  }
+
+  if (fw === 'betaflight') {
+    if (h === 'get') {
+      const q = rest.join(' ');
+      const hits = params.filter((p) => p.key.includes(q.toLowerCase()));
+      if (!hits.length) out.push(`無符合 "${q}" 的參數`);
+      hits.forEach((p) => out.push(`${p.key} = ${p.value}`));
+    } else if (h === 'set') {
+      const m = cmd.match(/^set\s+(\S+)\s*=\s*(.+)$/i);
+      if (!m) out.push('語法：set <名稱> = <值>');
+      else {
+        const p = find(m[1]);
+        if (!p) out.push(`###ERROR: 未知的參數 ${m[1]}###`);
+        else { p.value = m[2].trim(); dirty = true; out.push(`${p.key} set to ${p.value}`); }
+      }
+    } else if (h === 'mixer') {
+      const p = find('mixer');
+      if (!rest.length) out.push(`mixer ${p.value}`);
+      else { p.value = rest[0].toUpperCase(); dirty = true; out.push(`mixer ${p.value}`); if (p.value !== MIXER[model.layout]) out.push(`# 警告：此機型應為 ${MIXER[model.layout]}，錯誤的混控會讓機體一起飛就翻覆！`); }
+    } else if (h === 'diff' || h === 'dump') {
+      out.push(...renderConfig(model, params).split('\n'));
+    } else if (h === 'save') {
+      out.push('# saving', '# 重新開機中...', '# 已儲存。'); dirty = false;
+    } else if (h === 'defaults') {
+      out.push('# 已還原預設值（請重新產生設定或重新整理分頁）');
+      return { output: out, state: { ...state, reset: true } };
+    } else out.push(`###ERROR: 未知的指令 ${head}###（輸入 help）`);
+  } else {
+    if (h !== 'param') { out.push(`未知的指令 ${head}（輸入 help）`); return { output: out, state }; }
+    const sub = (rest[0] ?? '').toLowerCase();
+    if (sub === 'show') {
+      const q = (rest[1] ?? '*').replace(/\*/g, '');
+      const hits = params.filter((p) => p.key.toLowerCase().includes(q.toLowerCase()));
+      if (!hits.length) out.push(`找不到參數 ${rest[1]}`);
+      hits.forEach((p) => out.push(`${p.key.padEnd(22)} ${p.value}`));
+    } else if (sub === 'set') {
+      const p = find(rest[1] ?? '');
+      if (!p || rest[2] == null) out.push(p ? '語法：param set <名稱> <值>' : `找不到參數 ${rest[1] ?? ''}`);
+      else { p.value = rest[2]; dirty = true; out.push(`${p.key} = ${p.value}`); }
+    } else if (sub === 'diff') {
+      out.push(...renderConfig(model, params).split('\n'));
+    } else if (sub === 'save' || sub === 'persist') {
+      out.push(`已寫入 ${params.length} 個參數到飛控。`); dirty = false;
+    } else out.push('用法：param show|set|diff|' + (fw === 'ardupilot' ? 'save' : 'persist'));
+  }
+  return { output: out, state: { ...state, params, dirty } };
+}

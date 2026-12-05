@@ -1,0 +1,72 @@
+import { generateParams, renderConfig, runCommand, firmwareInfo } from '../cli.js';
+
+function esc(s) { return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+
+export function render(root, app) {
+  const { model } = app;
+  const info = firmwareInfo(model);
+  if (!app.state.cli) app.setCli({ params: generateParams(model, app.report.design, app.report), dirty: false });
+  let lines = [`# ${info.title}・${model.name}`, `# ${info.hint}`];
+  const hist = [];
+  let hIdx = 0;
+
+  root.innerHTML = `<div class="grid-2">
+    <section class="panel">
+      <div class="panel-head"><h3>${info.title}</h3><span id="dirty" class="badge"></span></div>
+      <div class="terminal" id="term" tabindex="0">
+        <div id="out"></div>
+        <div class="prompt-line"><span>${esc(info.prompt)}</span><input id="cmd" autocomplete="off" spellcheck="false" aria-label="CLI 指令" /></div>
+      </div>
+      <div class="btn-row">
+        ${['help', model.firmware === 'betaflight' ? 'diff' : 'param diff', model.firmware === 'betaflight' ? 'get vbat' : 'param show BATT', info.save].map((c) => `<button class="btn small ghost" data-cmd="${c}">${c}</button>`).join('')}
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h3>由計算機產生的設定</h3><div class="btn-row"><button class="btn small" data-act="copy">複製</button><button class="btn small ghost" data-act="regen">重新產生</button></div></div>
+      <pre class="config" id="config"></pre>
+      <p class="hint">電池容量、電壓警告、懸停油門與輸出限制都依設計計算機的選擇產生。電調可能過載時會自動加上 <code>motor_output_limit</code>。</p>
+    </section>
+  </div>`;
+
+  const out = root.querySelector('#out');
+  const input = root.querySelector('#cmd');
+  const draw = () => {
+    out.innerHTML = lines.map((l) => `<div class="${l.startsWith('#') ? 'c' : l.includes('ERROR') || l.includes('警告') ? 'e' : ''}">${esc(l)}</div>`).join('');
+    root.querySelector('#config').textContent = renderConfig(model, app.state.cli.params);
+    const d = root.querySelector('#dirty');
+    d.textContent = app.state.cli.dirty ? '未儲存' : '已同步';
+    d.className = `badge ${app.state.cli.dirty ? 'bad' : 'good'}`;
+    const term = root.querySelector('#term');
+    term.scrollTop = term.scrollHeight;
+  };
+  const exec = (cmd) => {
+    lines.push(`${info.prompt}${cmd}`);
+    const res = runCommand(model, app.state.cli, cmd);
+    if (res.output[0] === '\u0000clear') lines = [];
+    else lines.push(...res.output);
+    if (res.state.reset) app.setCli({ params: generateParams(model, app.report.design, app.report), dirty: false });
+    else app.setCli(res.state);
+    if (cmd) { hist.push(cmd); hIdx = hist.length; }
+    lines = lines.slice(-300);
+    draw();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { exec(input.value); input.value = ''; }
+    else if (e.key === 'ArrowUp') { hIdx = Math.max(0, hIdx - 1); input.value = hist[hIdx] ?? ''; e.preventDefault(); }
+    else if (e.key === 'ArrowDown') { hIdx = Math.min(hist.length, hIdx + 1); input.value = hist[hIdx] ?? ''; e.preventDefault(); }
+  });
+  root.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-cmd]')?.dataset.cmd;
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (c) exec(c);
+    if (act === 'copy') {
+      navigator.clipboard?.writeText(renderConfig(model, app.state.cli.params)).then(() => app.toast('已複製設定', 'good'), () => app.toast('無法存取剪貼簿', 'bad'));
+    }
+    if (act === 'regen') {
+      app.setCli({ params: generateParams(model, app.report.design, app.report), dirty: false });
+      lines.push('# 已依目前設計重新產生參數'); draw();
+    }
+    if (e.target.closest('#term')) input.focus();
+  });
+  draw();
+}
