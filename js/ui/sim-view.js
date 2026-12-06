@@ -3,6 +3,7 @@ import { makeCamera, buildScene, drawWorld, drawDrone, drawOsd } from '../sim/re
 import { fullWeight, designFor } from '../build.js';
 import { SIM_MEDIA } from '../data/media.js';
 import { creditHtml } from './credit.js';
+import { mountInstruments, simInstrumentValues } from './instruments.js';
 
 let raf = 0;
 let cleanup = [];
@@ -35,8 +36,13 @@ export function render(root, app) {
   }
 
   root.innerHTML = `<div class="sim-layout">
-    <div class="sim-canvas-wrap"><canvas id="sim" tabindex="0" aria-label="飛行模擬畫面"></canvas>
-      <div class="sim-msg" id="simmsg"></div></div>
+    <div class="sim-main">
+      <div class="sim-canvas-wrap"><canvas id="sim" tabindex="0" aria-label="飛行模擬畫面"></canvas>
+        <div class="sim-msg" id="simmsg"></div></div>
+      <section class="panel sim-inst" aria-label="飛行儀表板">
+        <div class="gauges" id="siminst"></div>
+      </section>
+    </div>
     <aside class="panel sim-side">
       <div class="btn-row wrap">
         <button class="btn" data-act="arm">解鎖／上鎖</button>
@@ -130,6 +136,8 @@ export function render(root, app) {
   window.addEventListener('resize', resize);
   cleanup.push(() => window.removeEventListener('resize', resize));
 
+  const drawInst = mountInstruments(root.querySelector('#siminst'));
+
   let last = performance.now();
   let acc = 0;
   let teleT = 0;
@@ -166,6 +174,7 @@ export function render(root, app) {
     drawWorld(ctx, cam, scene, sim, { terrain: model.id === 'agri' ? 'crop' : 'grass' });
     if (!fpv) drawDrone(ctx, cam, sim);
     drawOsd(ctx, w, h, sim, fpv, fpv ? cam : null);
+    drawInst(simInstrumentValues(sim), dtReal);
 
     teleT += dtReal;
     if (teleT > 0.15) {

@@ -34,3 +34,14 @@ test('示範動畫數值在合理範圍', () => {
     assert.ok(Math.abs(d.roll) <= 30 && Math.abs(d.pitch) <= 10 && d.alt > 0 && d.heading >= 0 && d.heading < 360);
   }
 });
+
+test('模擬器狀態轉成儀表數值：機頭朝下為負俯仰、航向 0–360、爬升率取垂直速度', async () => {
+  const { simInstrumentValues } = await import('../js/ui/instruments.js');
+  const v = simInstrumentValues({ roll: Math.PI / 6, pitch: Math.PI / 18, yaw: -Math.PI / 2, pos: [3, 12.5, 4], vel: [3, -1.5, 4] });
+  assert.ok(Math.abs(v.roll - 30) < 1e-9);
+  assert.ok(Math.abs(v.pitch + 10) < 1e-9);
+  assert.ok(Math.abs(v.heading - 270) < 1e-9);
+  assert.equal(v.alt, 12.5);
+  assert.equal(v.climb, -1.5);
+  assert.equal(v.speed, 5);
+});

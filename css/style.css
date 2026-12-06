@@ -221,6 +221,9 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
 .sim-canvas-wrap canvas { display: block; width: 100%; outline: none; }
 .sim-msg { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); background: rgba(0, 0, 0, .6); padding: 6px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .sim-msg.show { opacity: 1; }
+.sim-main { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.sim-inst { padding: 14px; }
+.sim-inst .gauge svg { max-width: 200px; }
 .sim-side { display: grid; gap: 12px; align-content: start; }
 .keys { font-size: 13px; border-collapse: collapse; }
 .keys td { padding: 3px 6px 3px 0; vertical-align: top; color: var(--muted); }
