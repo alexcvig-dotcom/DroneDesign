@@ -20,6 +20,7 @@
 - **模擬飛行**：第三人稱與 FPV 視角、OSD（電壓、每芯電壓、電流、mAh、壓降、高度、速度），電壓會隨負載下降；定高模式；VTOL 可在多旋翼與固定翼之間轉換。所有零件裝好並通過檢查後才能起飛。
 - **MAVLink 封包解析**：貼上十六進位位元組，自動判斷 MAVLink 1（0xFE）／2（0xFD），拆出標頭欄位、彩色位元組圖，用 X.25 CRC 加 CRC_EXTRA 驗證 checksum，並解碼 14 種常見訊息（HEARTBEAT、SYS_STATUS、ATTITUDE、GLOBAL_POSITION_INT、GPS_RAW_INT、COMMAND_LONG、COMMAND_ACK、VFR_HUD、RC_CHANNELS、BATTERY_STATUS、STATUSTEXT、PARAM_VALUE…）。支援連續資料流、v2 尾端截斷、簽章封包，附 16 個範例。
   - **數傳／USB 連線**：用 Web Serial（電腦版 Chrome／Edge，需 https 或 localhost）選擇 COM port 與鮑率，即時顯示飛控心跳（飛控、機型、SYSID、飛行模式、解鎖狀態）、封包速率、CRC 錯誤、掉包率與 STATUSTEXT；可每秒送地面站心跳、用 SET_MESSAGE_INTERVAL 請求資料流，並把收到的封包送進解析器。
+  - **飛航儀表**：水平儀（姿態儀）、高度儀、航向儀、爬升率表，可用數傳即時資料、解析器裡的封包或示範動畫驅動。
 - **測驗**：題目依機型與目前設計數值產生，附解說。
 - 進度自動存在瀏覽器（localStorage）。
 

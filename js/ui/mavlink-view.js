@@ -1,4 +1,5 @@
 import { parseHex, parseStream, toHex, EXAMPLES, MESSAGES } from '../mavlink.js';
+import { mountInstruments, instrumentValues, demoValues } from './instruments.js';
 import { LinkMonitor, SerialLink, BAUD_RATES, serialSupport, armedLabel, STREAM_REQUEST } from '../mavlink-link.js';
 
 // 連線在切換分頁／機型時保持，只有畫面會重建
@@ -6,6 +7,9 @@ const monitor = new LinkMonitor();
 let redraw = () => {};
 const link = new SerialLink(monitor, { onChange: () => redraw() });
 let baud = 57600;
+let instSource = 'auto';
+const SOURCES = [['auto', '自動'], ['live', '數傳即時'], ['parsed', '解析器封包'], ['demo', '示範動畫']];
+const INST_MSGS = ['ATTITUDE', 'VFR_HUD', 'GLOBAL_POSITION_INT'];
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const hex2 = (n) => `0x${n.toString(16).toUpperCase().padStart(2, '0')}`;
@@ -158,7 +162,17 @@ let destroyTimer = () => {};
 export function destroy() { destroyTimer(); redraw = () => {}; }
 
 export function render(root, app) {
-  root.innerHTML = `${linkPanel()}<div class="grid-mav">
+  root.innerHTML = `${linkPanel()}
+  <section class="panel">
+    <div class="panel-head"><h3>飛航儀表</h3>
+      <div class="btn-row"><span id="inst-src" class="badge"></span>
+        <div class="seg" role="radiogroup" aria-label="儀表資料來源">${SOURCES.map(([id, l]) => `<button class="seg-btn ${id === instSource ? 'active' : ''}" data-src="${id}" role="radio" aria-checked="${id === instSource}">${l}</button>`).join('')}</div>
+      </div>
+    </div>
+    <div id="inst" class="gauges"></div>
+    <p class="hint">姿態來自 ATTITUDE；高度優先用 GLOBAL_POSITION_INT 的相對高度，沒有時用 VFR_HUD；爬升率、航向、地速也從這兩個訊息取得。「自動」會依序使用數傳即時資料、解析器裡的封包，都沒有時播放示範動畫。</p>
+  </section>
+  <div class="grid-mav">
     <section class="panel">
       <div class="panel-head"><h3>MAVLink 封包解析器</h3><span class="badge" id="mav-count"></span></div>
       <textarea id="mav-in" class="mav-input" spellcheck="false" placeholder="貼上十六進位位元組，例如：FE 09 00 01 01 00 ...&#10;也接受 0xFE,0x09… 或連續的 FE0900…"></textarea>
@@ -191,6 +205,7 @@ MAVLink 2 會把酬載尾端的 0x00 截掉，接收端要補回。</pre>
   const out = root.querySelector('#mav-out');
   const note = root.querySelector('#mav-note');
 
+  let parsedLatest = {};
   const run = () => {
     lastInput = input.value;
     const { bytes, error } = parseHex(input.value);
@@ -201,6 +216,8 @@ MAVLink 2 會把酬載尾端的 0x00 截掉，接收端要補回。</pre>
       return;
     }
     const { packets, junk } = parseStream(bytes);
+    parsedLatest = {};
+    for (const p of packets) if (!p.truncated && p.crc.ok && INST_MSGS.includes(p.msg?.name)) parsedLatest[p.msg.name] = p.decoded.values;
     const ok = packets.filter((p) => !p.truncated && (p.crc.ok || !p.msg)).length;
     root.querySelector('#mav-count').textContent = `${packets.length} 個封包・${ok} 個通過`;
     out.innerHTML = [
@@ -230,7 +247,35 @@ MAVLink 2 會把酬載尾端的 0x00 截掉，接收端要補回。</pre>
       root.querySelector('.grid-mav').scrollIntoView({ behavior: 'smooth' });
     }
   });
-  destroyTimer = () => clearInterval(tick);
+  // 儀表動畫
+  const drawInst = mountInstruments(root.querySelector('#inst'));
+  const srcBadge = root.querySelector('#inst-src');
+  const liveLatest = () => Object.fromEntries(INST_MSGS.filter((n) => monitor.latest.has(n)).map((n) => [n, monitor.latest.get(n).decoded.values]));
+  const pick = () => {
+    const live = liveLatest();
+    const hasLive = link.open && Object.keys(live).length;
+    const hasParsed = Object.keys(parsedLatest).length;
+    const src = instSource === 'auto' ? (hasLive ? 'live' : hasParsed ? 'parsed' : 'demo') : instSource;
+    if (src === 'live') return [src, instrumentValues(live), Object.keys(live).length ? '' : '（尚未收到資料）'];
+    if (src === 'parsed') return [src, instrumentValues(parsedLatest), hasParsed ? '' : '（解析器裡沒有 ATTITUDE／VFR_HUD／GLOBAL_POSITION_INT）'];
+    return ['demo', demoValues(performance.now() / 1000), ''];
+  };
+  let raf = 0; let lastT = performance.now(); let lastLabel = '';
+  const frame = (t) => {
+    const [src, vals, extra] = pick();
+    drawInst(vals, Math.min(0.1, (t - lastT) / 1000)); lastT = t;
+    const label = `${SOURCES.find(([id]) => id === src)[1]}${extra}`;
+    if (label !== lastLabel) { srcBadge.textContent = label; srcBadge.className = `badge ${src === 'live' ? 'good' : ''}`; lastLabel = label; }
+    raf = requestAnimationFrame(frame);
+  };
+  raf = requestAnimationFrame(frame);
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-src]');
+    if (!b) return;
+    instSource = b.dataset.src;
+    root.querySelectorAll('[data-src]').forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-checked', x === b); });
+  });
+  destroyTimer = () => { clearInterval(tick); cancelAnimationFrame(raf); };
   updateLink(root);
   root.addEventListener('click', (e) => {
     const ex = EXAMPLES.find((x) => x.id === e.target.closest('[data-ex]')?.dataset.ex);
