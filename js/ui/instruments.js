@@ -28,6 +28,19 @@ export function instrumentValues(latest) {
   return out;
 }
 
+// 模擬器狀態 → 儀表數值。模擬器 pitch 正值為機頭朝下，儀表（MAVLink 慣例）為機頭朝上，故取負號。
+export function simInstrumentValues(sim) {
+  const deg = (r) => (r * 180) / Math.PI;
+  return {
+    roll: deg(sim.roll),
+    pitch: -deg(sim.pitch),
+    heading: ((deg(sim.yaw) % 360) + 360) % 360,
+    alt: sim.pos[1], altSource: '相對起飛點',
+    climb: sim.vel[1],
+    speed: Math.hypot(sim.vel[0], sim.vel[2]),
+  };
+}
+
 // 示範動畫：平滑的轉彎、爬升與下降
 export function demoValues(tSec) {
   const roll = 25 * Math.sin(tSec * 0.45) + 5 * Math.sin(tSec * 1.3);
