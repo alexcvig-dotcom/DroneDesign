@@ -1,6 +1,8 @@
 import { createSim, step, arm, toggleTransition, forwardVec } from '../sim/flight.js';
 import { makeCamera, buildScene, drawWorld, drawDrone, drawOsd } from '../sim/render.js';
 import { fullWeight, designFor } from '../build.js';
+import { SIM_MEDIA } from '../data/media.js';
+import { creditHtml } from './credit.js';
 
 let raf = 0;
 let cleanup = [];
@@ -55,6 +57,7 @@ export function render(root, app) {
       </table>
       <div class="telemetry" id="tele"></div>
       <p class="hint">${model.vtol ? 'VTOL：先定高爬升到 10 m 以上再按 T 轉換，空速超過失速速度 1.2 倍後升力馬達停轉。' : '定高模式下油門 50% 為維持高度；關閉定高則是直接油門。'}</p>
+      ${Object.values(SIM_MEDIA).map((m) => `<p class="sim-credit">${creditHtml(m, m.label ?? '素材')}</p>`).join('')}
     </aside>
   </div>`;
 
@@ -160,7 +163,7 @@ export function render(root, app) {
       const pitch = Math.atan2(cpos[1] - sim.pos[1], dist) * 0.8;
       cam = makeCamera(cpos, camState.yaw, pitch, 0, 70, w, h);
     }
-    drawWorld(ctx, cam, scene, sim, { ground: model.id === 'agri' ? '#7a8f3c' : undefined });
+    drawWorld(ctx, cam, scene, sim, { terrain: model.id === 'agri' ? 'crop' : 'grass' });
     if (!fpv) drawDrone(ctx, cam, sim);
     drawOsd(ctx, w, h, sim, fpv, fpv ? cam : null);
 

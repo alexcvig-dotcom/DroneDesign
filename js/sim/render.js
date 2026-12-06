@@ -1,6 +1,7 @@
-// Canvas 2D 透視繪圖：天空、地面網格、場景物件、機體與 OSD。
+// Canvas 2D 透視繪圖：雲層天空、透視貼圖地面、霧氣、場景物件、機體與 OSD。
 
 import { motorLayout } from '../data/models.js';
+import { getTextures, SUN, FOG } from './textures.js';
 
 const NEAR = 0.1;
 
@@ -67,7 +68,7 @@ export function buildScene(model) {
   for (let i = 0; i < 70; i++) {
     const x = (r() - 0.5) * spread * 3, z = (r() - 0.5) * spread * 3;
     if (Math.hypot(x, z) < 12) continue;
-    objs.push({ type: r() > 0.25 ? 'tree' : 'pole', x, z, h: 4 + r() * 8 });
+    objs.push({ type: r() > 0.25 ? 'tree' : 'pole', x, z, h: 4 + r() * 8, tone: r() });
   }
   return objs;
 }
@@ -80,59 +81,229 @@ function bodyToWorld(sim, p) {
   return [sim.pos[0] + x2 * cy + z1 * sy, sim.pos[1] + y1, sim.pos[2] - x2 * sy + z1 * cy];
 }
 
-export function drawWorld(ctx, cam, scene, sim, opts) {
-  const { w, h } = cam;
-  const sky = ctx.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, '#5b8fd6'); sky.addColorStop(1, '#cfe3f5');
-  ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
+// ---------- 寫實場景：天空全景、透視貼圖地面、霧氣 ----------
 
-  const cx = Math.round(cam.pos[0] / 10) * 10, cz = Math.round(cam.pos[2] / 10) * 10;
-  ctx.beginPath();
-  if (poly3(ctx, cam, [[cx - 3000, 0, cz - 3000], [cx + 3000, 0, cz - 3000], [cx + 3000, 0, cz + 3000], [cx - 3000, 0, cz + 3000]])) {
-    ctx.fillStyle = opts.ground ?? '#5d8a4a'; ctx.fill();
+const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const fogAt = (d) => 1 - Math.exp(-d / FOG.dist);
+const patterns = new WeakMap();
+function patternFor(ctx, img) {
+  let p = patterns.get(img);
+  if (!p) { p = ctx.createPattern(img, 'repeat'); patterns.set(img, p); }
+  return p;
+}
+
+/** 在「未橫滾」座標系中繪製：先旋轉畫布，天空與地面只需處理偏航與俯仰 */
+function withRoll(ctx, cam, fn) {
+  const { w, h } = cam;
+  ctx.save();
+  ctx.translate(w / 2, h / 2);
+  ctx.rotate(-Math.atan2(cam.sr, cam.cr));
+  ctx.translate(-w / 2, -h / 2);
+  fn(Math.hypot(w, h) / 2 + 4);
+  ctx.restore();
+}
+
+function drawSky(ctx, cam, tex, R) {
+  const { w, h, f } = cam;
+  const cx = w / 2, cyc = h / 2;
+  const pitch = Math.atan2(cam.sp, cam.cp);
+  const yaw = Math.atan2(cam.sy, cam.cy);
+  const yAt = (e) => (e + pitch >= 1.5 ? cyc - R - 10 : cyc - f * Math.tan(e + pitch));
+  const yh = yAt(0);
+
+  // 底色（材質未覆蓋處）
+  const g = ctx.createLinearGradient(0, cyc - R, 0, yh);
+  g.addColorStop(0, '#4f86cf'); g.addColorStop(1, FOG.color);
+  ctx.fillStyle = g; ctx.fillRect(cx - R, cyc - R, 2 * R, 2 * R);
+
+  const { img, horizon } = tex.sky;
+  const W = img.width, hz = horizon * img.height;
+  const pxPerRad = hz / (Math.PI / 2);
+  const span = Math.PI * 2 * f;
+  let x0 = cx - f * yaw;
+  x0 -= Math.ceil((x0 - (cx - R)) / span) * span;
+  const S = 24;
+  for (let k = 0; k < S; k++) {
+    const e0 = (k / S) * (Math.PI / 2), e1 = ((k + 1) / S) * (Math.PI / 2);
+    const ya = yAt(e1), yb = yAt(e0);
+    if (yb < cyc - R || ya > cyc + R || yb - ya < 0.5) continue;
+    const sy0 = hz - e1 * pxPerRad, sh = (e1 - e0) * pxPerRad;
+    for (let x = x0; x < cx + R; x += span) ctx.drawImage(img, 0, sy0, W, sh, x, ya, span + 1, yb - ya + 0.5);
   }
-  // 網格
-  ctx.beginPath();
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1;
-  const R = 300;
-  for (let i = -R; i <= R; i += 10) {
-    line3(ctx, cam, [cx + i, 0, cz - R], [cx + i, 0, cz + R]);
-    line3(ctx, cam, [cx - R, 0, cz + i], [cx + R, 0, cz + i]);
+  // 太陽
+  const sunX = cx + f * angleDiff(SUN.az, yaw), sunY = yAt(SUN.el);
+  if (Math.abs(sunX - cx) < R + 200) {
+    const rg = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, f * 0.25);
+    rg.addColorStop(0, 'rgba(255,255,245,1)'); rg.addColorStop(0.08, 'rgba(255,250,230,0.9)'); rg.addColorStop(1, 'rgba(255,240,210,0)');
+    ctx.fillStyle = rg; ctx.fillRect(sunX - f * 0.25, sunY - f * 0.25, f * 0.5, f * 0.5);
   }
-  ctx.stroke();
-  // 起降平台
+  // 地平線霧氣
+  const band = Math.max(12, f * 0.06);
+  const hg = ctx.createLinearGradient(0, yh - band, 0, yh);
+  hg.addColorStop(0, rgb(FOG.rgb, 0)); hg.addColorStop(1, rgb(FOG.rgb, 0.95));
+  ctx.fillStyle = hg; ctx.fillRect(cx - R, yh - band, 2 * R, band);
+  ctx.fillStyle = FOG.color; ctx.fillRect(cx - R, yh, 2 * R, cyc + R - yh);
+  return yh;
+}
+
+function angleDiff(a, b) { return Math.atan2(Math.sin(a - b), Math.cos(a - b)); }
+
+const MAX_DIST = 2000;
+
+/** 透視正確的地面：每條水平帶的貼圖對應是仿射的，用 pattern.setTransform 畫出 */
+function drawGround(ctx, cam, tex, kind, R, yh) {
+  const { w, h, f, pos } = cam;
+  const cx = w / 2, cyc = h / 2;
+  const hc = Math.max(0.05, pos[1]);
+  const hit = (ux, uy) => {
+    const y2 = -uy / f;
+    const dy = y2 * cam.cp - cam.sp;
+    if (dy >= -1e-5) return null;
+    const z1 = y2 * cam.sp + cam.cp, x1 = ux / f;
+    const t = hc / -dy;
+    return [pos[0] + t * (x1 * cam.cy + z1 * cam.sy), pos[2] + t * (-x1 * cam.sy + z1 * cam.cy), t];
+  };
+  const xL = cx - R, xR = cx + R;
+  const bands = [];
+  let y = Math.max(cyc - R, yh + 0.5);
+  while (y < cyc + R) {
+    const bh = Math.min(10, Math.max(1, Math.floor((y - yh) / 22)));
+    const y1 = Math.min(cyc + R, y + bh);
+    const A = hit(xL - cx, y - cyc), B = hit(xR - cx, y - cyc), C = hit(xL - cx, y1 - cyc);
+    if (A && B && C && A[2] < MAX_DIST * 1.5) bands.push({ y0: y, y1, A, B, C, t: hit(0, y - cyc)[2] });
+    y = y1;
+  }
+  const layer = (set) => {
+    const maxL = set.levels.length - 1;
+    for (const b of bands) {
+      // 紋理縮小率：取橫向與縱深方向較大者（斜視時縱深方向壓縮得很厲害）
+      const k0 = set.levels[0].width / set.meters;
+      const depthPerPx = Math.hypot(b.C[0] - b.A[0], b.C[1] - b.A[1]) / Math.max(1, b.y1 - b.y0);
+      const texPerPx = Math.max(b.t / f, depthPerPx * 0.6) * k0;
+      const L = Math.min(maxL, Math.max(0, Math.floor(Math.log2(Math.max(1, texPerPx * 0.9)))));
+      const img = set.levels[L];
+      const k = img.width / set.meters;
+      const ox = Math.floor(pos[0] / set.meters) * set.meters, oz = Math.floor(pos[2] / set.meters) * set.meters;
+      const T = (p) => [(p[0] - ox) * k, (p[1] - oz) * k];
+      const T0 = T(b.A), T1 = T(b.B), T2 = T(b.C);
+      const d1x = T1[0] - T0[0], d1y = T1[1] - T0[1], d2x = T2[0] - T0[0], d2y = T2[1] - T0[1];
+      const det = d1x * d2y - d2x * d1y;
+      if (!det) continue;
+      const Wd = xR - xL, Hd = b.y1 - b.y0;
+      const a11 = (Wd * d2y) / det, a12 = (-Wd * d2x) / det, a21 = (-Hd * d1y) / det, a22 = (Hd * d1x) / det;
+      const e = xL - (a11 * T0[0] + a12 * T0[1]), g = b.y0 - (a21 * T0[0] + a22 * T0[1]);
+      const pat = patternFor(ctx, img);
+      pat.setTransform(new DOMMatrix([a11, a21, a12, a22, e, g]));
+      ctx.fillStyle = pat;
+      ctx.fillRect(xL, b.y0, Wd, Hd + 0.75);
+    }
+  };
+  layer(tex.ground[kind] ?? tex.ground.grass);
+  ctx.globalCompositeOperation = 'soft-light';
+  layer(tex.meso);
+  layer(tex.macro);
+  ctx.globalCompositeOperation = 'source-over';
+
+  // 距離霧
+  if (bands.length) {
+    const top = bands[0].y0, bottom = cyc + R;
+    const fg = ctx.createLinearGradient(0, top, 0, bottom);
+    const step = Math.max(1, Math.floor(bands.length / 16));
+    for (let i = 0; i < bands.length; i += step) {
+      const b = bands[i];
+      fg.addColorStop(Math.min(1, (b.y0 - top) / (bottom - top)), rgb(FOG.rgb, fogAt(b.t)));
+    }
+    fg.addColorStop(1, rgb(FOG.rgb, fogAt(bands.at(-1).t)));
+    ctx.fillStyle = fg; ctx.fillRect(xL, top, xR - xL, bottom - top);
+  }
+}
+
+/** 投影單點；在鏡頭後方回傳 null */
+function pt(cam, p) {
+  const c = toCam(cam, p);
+  if (c[2] < NEAR) return null;
+  const s = proj(cam, c);
+  return { x: s[0], y: s[1], z: c[2] };
+}
+
+const SHADOW_K = 1 / Math.tan(SUN.el);
+const SUN_DIR = [Math.sin(SUN.az), Math.cos(SUN.az)];
+
+function groundShadow(ctx, cam, x, z, r, height, alpha) {
+  const ox = x - SUN_DIR[0] * height * SHADOW_K * 0.5, oz = z - SUN_DIR[1] * height * SHADOW_K * 0.5;
+  const ring = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2; return [ox + Math.cos(a) * r * (1 + 0.5 * Math.abs(SUN_DIR[0])), 0.03, oz + Math.sin(a) * r * (1 + 0.5 * Math.abs(SUN_DIR[1]))]; });
   ctx.beginPath();
-  if (poly3(ctx, cam, [[-2, 0.01, -2], [2, 0.01, -2], [2, 0.01, 2], [-2, 0.01, 2]])) { ctx.fillStyle = '#2b2f36'; ctx.fill(); }
-  ctx.beginPath(); ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 3;
-  line3(ctx, cam, [-0.8, 0.02, -1], [-0.8, 0.02, 1]); line3(ctx, cam, [0.8, 0.02, -1], [0.8, 0.02, 1]); line3(ctx, cam, [-0.8, 0.02, 0], [0.8, 0.02, 0]);
+  if (poly3(ctx, cam, ring)) { ctx.fillStyle = `rgba(20,30,10,${alpha})`; ctx.fill(); }
+}
+
+function drawTree(ctx, cam, o, d) {
+  const fog = fogAt(d);
+  const lw = (m, z) => Math.max(1, (cam.f * m) / z);
+  groundShadow(ctx, cam, o.x, o.z, o.h * 0.3, o.h * 0.7, 0.28 * (1 - fog));
+  const base = pt(cam, [o.x, 0, o.z]), top = pt(cam, [o.x, o.h * 0.45, o.z]);
+  if (base && top) {
+    ctx.beginPath(); ctx.strokeStyle = rgb(mix([84, 62, 40], FOG.rgb, fog)); ctx.lineWidth = lw(o.h * 0.04, base.z); ctx.lineCap = 'round';
+    ctx.moveTo(base.x, base.y); ctx.lineTo(top.x, top.y); ctx.stroke();
+  }
+  // 樹冠：幾團有光影的球
+  const r = o.h * 0.26;
+  const blobs = [[0, o.h * 0.55, 0, 1], [-r * 0.45, o.h * 0.7, r * 0.2, 0.8], [r * 0.4, o.h * 0.72, -r * 0.2, 0.78], [0, o.h * 0.86, 0, 0.62]];
+  const tone = o.tone ?? 0;
+  const dark = mix([34 + tone * 10, 70 + tone * 8, 30], FOG.rgb, fog), lite = mix([96 + tone * 14, 140, 62], FOG.rgb, fog);
+  for (const [bx, by, bz, s] of blobs) {
+    const c = pt(cam, [o.x + bx, by, o.z + bz]);
+    if (!c) continue;
+    const rr = (cam.f * r * s) / c.z;
+    if (rr < 0.6) continue;
+    const gr = ctx.createRadialGradient(c.x - rr * 0.35, c.y - rr * 0.4, rr * 0.1, c.x, c.y, rr);
+    gr.addColorStop(0, rgb(lite)); gr.addColorStop(1, rgb(dark));
+    ctx.beginPath(); ctx.fillStyle = gr; ctx.arc(c.x, c.y, rr, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+export function drawWorld(ctx, cam, scene, sim, opts = {}) {
+  const tex = getTextures();
+  withRoll(ctx, cam, (R) => {
+    const yh = drawSky(ctx, cam, tex, R);
+    drawGround(ctx, cam, tex, opts.terrain ?? 'grass', R, yh);
+  });
+  const lw = (m, z) => Math.max(1, Math.min(14, (cam.f * m) / z));
+
+  // 起降平台（大小隨機型縮放）
+  const P = Math.min(2, Math.max(0.35, (sim.model.wheelbase / 1000) * 4));
+  const sq = (r, y) => [[-r, y, -r], [r, y, -r], [r, y, r], [-r, y, r]];
+  ctx.beginPath();
+  if (poly3(ctx, cam, sq(P, 0.01))) { ctx.fillStyle = '#3a3e45'; ctx.fill(); }
+  ctx.beginPath();
+  if (poly3(ctx, cam, sq(P * 0.95, 0.012))) { ctx.fillStyle = '#2b2f36'; ctx.fill(); }
+  const pc = pt(cam, [0, 0, 0]);
+  ctx.beginPath(); ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = pc ? lw(0.06 * P, pc.z) : 3;
+  const q = P * 0.4, r5 = P * 0.5;
+  line3(ctx, cam, [-q, 0.02, -r5], [-q, 0.02, r5]); line3(ctx, cam, [q, 0.02, -r5], [q, 0.02, r5]); line3(ctx, cam, [-q, 0.02, 0], [q, 0.02, 0]);
   ctx.stroke();
 
   // 物件（由遠到近）
-  const sorted = scene.map((o) => ({ o, d: toCam(cam, [o.x, 1, o.z])[2] })).filter((e) => e.d > NEAR && e.d < 900).sort((a, b) => b.d - a.d);
-  for (const { o } of sorted) {
-    ctx.beginPath();
+  const sorted = scene.map((o) => ({ o, d: toCam(cam, [o.x, 1, o.z])[2] })).filter((e) => e.d > NEAR && e.d < 1200).sort((a, b) => b.d - a.d);
+  for (const { o, d } of sorted) {
+    const fog = fogAt(d);
     if (o.type === 'tree') {
-      ctx.strokeStyle = '#5b4026'; ctx.lineWidth = 2;
-      line3(ctx, cam, [o.x, 0, o.z], [o.x, o.h * 0.4, o.z]); ctx.stroke();
-      ctx.beginPath();
-      const r = o.h * 0.25;
-      if (poly3(ctx, cam, [[o.x - r, o.h * 0.3, o.z], [o.x, o.h, o.z], [o.x + r, o.h * 0.3, o.z]])) { ctx.fillStyle = '#2f6b35'; ctx.fill(); }
-      ctx.beginPath();
-      if (poly3(ctx, cam, [[o.x, o.h * 0.3, o.z - r], [o.x, o.h, o.z], [o.x, o.h * 0.3, o.z + r]])) { ctx.fillStyle = '#285d2e'; ctx.fill(); }
+      drawTree(ctx, cam, o, d);
     } else if (o.type === 'pole') {
-      ctx.strokeStyle = '#e8e8e8'; ctx.lineWidth = 3;
+      groundShadow(ctx, cam, o.x, o.z, 0.15, o.h, 0.2 * (1 - fog));
+      ctx.beginPath(); ctx.strokeStyle = rgb(mix([232, 232, 232], FOG.rgb, fog)); ctx.lineWidth = lw(0.12, d);
       line3(ctx, cam, [o.x, 0, o.z], [o.x, o.h, o.z]); ctx.stroke();
-      ctx.beginPath(); ctx.strokeStyle = '#e4572e';
+      ctx.beginPath(); ctx.strokeStyle = rgb(mix([228, 87, 46], FOG.rgb, fog));
       line3(ctx, cam, [o.x, o.h - 1, o.z], [o.x, o.h, o.z]); ctx.stroke();
     } else if (o.type === 'gate') {
       const c = Math.cos(o.yaw), s = Math.sin(o.yaw);
       const p = (dx, dy) => [o.x + dx * c, o.y + dy, o.z - dx * s];
-      ctx.strokeStyle = '#ff8a3d'; ctx.lineWidth = 4;
-      const a = p(-o.w / 2, 0), b = p(o.w / 2, 0), d = p(-o.w / 2, o.h), e = p(o.w / 2, o.h);
-      line3(ctx, cam, a, b); line3(ctx, cam, b, e); line3(ctx, cam, e, d); line3(ctx, cam, d, a);
-      ctx.stroke();
-      ctx.beginPath(); ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.5;
+      const a = p(-o.w / 2, 0), b = p(o.w / 2, 0), dd = p(-o.w / 2, o.h), e = p(o.w / 2, o.h);
+      ctx.beginPath(); ctx.strokeStyle = rgb(mix([210, 210, 210], FOG.rgb, fog), 0.8); ctx.lineWidth = lw(0.05, d);
       line3(ctx, cam, [a[0], 0, a[2]], a); line3(ctx, cam, [b[0], 0, b[2]], b); ctx.stroke();
+      ctx.beginPath(); ctx.strokeStyle = rgb(mix([255, 138, 61], FOG.rgb, fog)); ctx.lineWidth = lw(o.w * 0.06, d);
+      line3(ctx, cam, a, b); line3(ctx, cam, b, e); line3(ctx, cam, e, dd); line3(ctx, cam, dd, a);
+      ctx.stroke();
     }
   }
 }
@@ -141,38 +312,78 @@ export function drawDrone(ctx, cam, sim) {
   const m = sim.model;
   const span = Math.max(0.12, m.wheelbase / 1000);
   const rad = span / 2;
-  // 陰影
+  const big = m.wheelbase >= 400;
+  // 陰影（依太陽方向投射）
+  const hgt = sim.pos[1];
+  const sx = sim.pos[0] - SUN_DIR[0] * hgt * SHADOW_K, sz = sim.pos[2] - SUN_DIR[1] * hgt * SHADOW_K;
   ctx.beginPath();
-  const sh = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const a = (i / 8) * Math.PI * 2; return [sim.pos[0] + Math.cos(a) * rad, 0.02, sim.pos[2] + Math.sin(a) * rad]; });
-  if (poly3(ctx, cam, sh)) { ctx.fillStyle = `rgba(0,0,0,${Math.max(0.05, 0.35 - sim.pos[1] * 0.01)})`; ctx.fill(); }
+  const sh = Array.from({ length: 10 }, (_, i) => { const a = (i / 10) * Math.PI * 2; return [sx + Math.cos(a) * rad * 1.1, 0.02, sz + Math.sin(a) * rad * 1.1]; });
+  if (poly3(ctx, cam, sh)) { ctx.fillStyle = `rgba(10,20,5,${Math.max(0.04, 0.4 - hgt * 0.012)})`; ctx.fill(); }
 
   const W = (p) => bodyToWorld(sim, p);
-  ctx.lineWidth = 3; ctx.strokeStyle = '#1d232b';
-  ctx.beginPath();
+  const center = pt(cam, W([0, 0, 0]));
+  if (!center) return;
+  const px = (m_) => Math.max(1, (cam.f * m_) / center.z);
+  const fillPoly = (pts, color) => { ctx.beginPath(); if (poly3(ctx, cam, pts.map(W))) { ctx.fillStyle = color; ctx.fill(); } };
+
   if (m.layout === 'quadplane') {
-    ctx.stroke(); ctx.beginPath();
-    if (poly3(ctx, cam, [W([-rad * 2.2, 0, 0.12]), W([rad * 2.2, 0, 0.12]), W([rad * 2.1, 0, -0.12]), W([-rad * 2.1, 0, -0.12])])) { ctx.fillStyle = '#e9edf2'; ctx.fill(); }
-    ctx.beginPath();
-    if (poly3(ctx, cam, [W([-0.07, 0.05, rad * 1.2]), W([0.07, 0.05, rad * 1.2]), W([0.05, 0.05, -rad * 1.4]), W([-0.05, 0.05, -rad * 1.4])])) { ctx.fillStyle = '#c9d1db'; ctx.fill(); }
-    ctx.beginPath();
-    if (poly3(ctx, cam, [W([-rad * 0.6, 0.05, -rad * 1.3]), W([rad * 0.6, 0.05, -rad * 1.3]), W([rad * 0.5, 0.05, -rad * 1.45]), W([-rad * 0.5, 0.05, -rad * 1.45])])) { ctx.fillStyle = '#c9d1db'; ctx.fill(); }
-    ctx.beginPath();
+    fillPoly([[-rad * 2.2, 0, 0.12], [rad * 2.2, 0, 0.12], [rad * 2.1, 0, -0.12], [-rad * 2.1, 0, -0.12]], '#e9edf2');
+    fillPoly([[-0.07, 0.05, rad * 1.2], [0.07, 0.05, rad * 1.2], [0.05, 0.05, -rad * 1.4], [-0.05, 0.05, -rad * 1.4]], '#c9d1db');
+    fillPoly([[-rad * 0.6, 0.05, -rad * 1.3], [rad * 0.6, 0.05, -rad * 1.3], [rad * 0.5, 0.05, -rad * 1.45], [-rad * 0.5, 0.05, -rad * 1.45]], '#c9d1db');
   }
   const motors = motorLayout(m).filter((x) => x.level !== 'bottom').map((x) => {
     const a = (x.angle * Math.PI) / 180;
     return [Math.sin(a) * rad, 0, Math.cos(a) * rad];
   });
-  for (const p of motors) line3(ctx, cam, W([0, 0, 0]), W(p));
-  ctx.stroke();
-  // 槳盤
+  // 機臂（碳纖維／塑膠）
+  ctx.lineCap = 'round';
   for (const p of motors) {
-    ctx.beginPath();
-    const ring = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => { const a = (i / 10) * Math.PI * 2; return W([p[0] + Math.cos(a) * rad * 0.45, 0.01, p[2] + Math.sin(a) * rad * 0.45]); });
-    if (poly3(ctx, cam, ring)) { ctx.fillStyle = sim.armed ? 'rgba(220,230,240,0.45)' : 'rgba(40,40,40,0.5)'; ctx.fill(); }
+    const a = pt(cam, W([0, 0, 0])), b = pt(cam, W(p));
+    if (!a || !b) continue;
+    ctx.beginPath(); ctx.strokeStyle = big ? '#d9dde3' : '#1b1f25'; ctx.lineWidth = px(span * 0.07);
+    ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    ctx.beginPath(); ctx.strokeStyle = big ? '#ffffff' : '#3a4049'; ctx.lineWidth = Math.max(1, px(span * 0.02));
+    ctx.moveTo(a.x, a.y - px(span * 0.012)); ctx.lineTo(b.x, b.y - px(span * 0.012)); ctx.stroke();
   }
-  // 機頭標記
-  ctx.beginPath(); ctx.strokeStyle = '#e4572e'; ctx.lineWidth = 4;
-  line3(ctx, cam, W([0, 0.01, 0]), W([0, 0.01, rad * 0.6])); ctx.stroke();
+  // 機身與上蓋
+  const bw = rad * 0.32, bl = rad * 0.55;
+  fillPoly([[-bw, 0.01, bl], [bw, 0.01, bl], [bw, 0.01, -bl], [-bw, 0.01, -bl]], big ? '#c7ccd3' : '#22262c');
+  fillPoly([[-bw * 0.7, 0.03, bl * 0.8], [bw * 0.7, 0.03, bl * 0.8], [bw * 0.75, 0.03, -bl * 0.6], [-bw * 0.75, 0.03, -bl * 0.6]], big ? '#f2f4f7' : '#e4572e');
+  // 前方攝影機
+  const camPt = pt(cam, W([0, 0.04, bl * 0.9]));
+  if (camPt) { ctx.beginPath(); ctx.fillStyle = '#0d0f12'; ctx.arc(camPt.x, camPt.y, px(rad * 0.09), 0, Math.PI * 2); ctx.fill(); ctx.beginPath(); ctx.fillStyle = '#4a7fb5'; ctx.arc(camPt.x, camPt.y, px(rad * 0.04), 0, Math.PI * 2); ctx.fill(); }
+  // 馬達與螺旋槳
+  const spin = sim.time * 60;
+  motors.forEach((p, i) => {
+    const mp = pt(cam, W([p[0], 0.03, p[2]]));
+    if (!mp) return;
+    const mr = px(rad * 0.11);
+    const mg = ctx.createRadialGradient(mp.x - mr * 0.3, mp.y - mr * 0.3, mr * 0.1, mp.x, mp.y, mr);
+    mg.addColorStop(0, '#9aa3ad'); mg.addColorStop(1, '#2a2e33');
+    ctx.beginPath(); ctx.fillStyle = mg; ctx.arc(mp.x, mp.y, mr, 0, Math.PI * 2); ctx.fill();
+    const pr = rad * 0.46;
+    if (sim.armed) {
+      const ring = Array.from({ length: 16 }, (_, k) => { const a = (k / 16) * Math.PI * 2; return W([p[0] + Math.cos(a) * pr, 0.05, p[2] + Math.sin(a) * pr]); });
+      ctx.beginPath();
+      if (poly3(ctx, cam, ring)) { ctx.fillStyle = 'rgba(200,210,220,0.28)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke(); }
+      // 動態模糊的槳葉殘影
+      const ang = (spin * (i % 2 ? 1 : -1)) % (Math.PI * 2);
+      ctx.beginPath(); ctx.strokeStyle = 'rgba(30,30,30,0.35)'; ctx.lineWidth = px(pr * 0.12);
+      line3(ctx, cam, W([p[0] + Math.cos(ang) * pr, 0.05, p[2] + Math.sin(ang) * pr]), W([p[0] - Math.cos(ang) * pr, 0.05, p[2] - Math.sin(ang) * pr]));
+      ctx.stroke();
+    } else {
+      const ang = i * 0.7 + 0.4;
+      ctx.beginPath(); ctx.strokeStyle = big ? '#15181c' : '#2f6fb0'; ctx.lineWidth = px(pr * 0.14);
+      line3(ctx, cam, W([p[0] + Math.cos(ang) * pr, 0.05, p[2] + Math.sin(ang) * pr]), W([p[0] - Math.cos(ang) * pr, 0.05, p[2] - Math.sin(ang) * pr]));
+      ctx.stroke();
+    }
+  });
+  // 尾燈：左紅右綠（航行燈慣例）
+  const blink = Math.floor(sim.time * 2) % 2 === 0;
+  [[-1, '#ff3b3b'], [1, '#3bff7a']].forEach(([sgn, col]) => {
+    const l = pt(cam, W([sgn * bw, 0.02, -bl]));
+    if (l && (blink || sgn > 0 || !sim.armed)) { ctx.beginPath(); ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 8; ctx.arc(l.x, l.y, Math.max(1.5, px(rad * 0.04)), 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
+  });
 }
 
 export function drawOsd(ctx, w, h, sim, fpv, cam) {
