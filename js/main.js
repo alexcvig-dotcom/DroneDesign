@@ -9,6 +9,7 @@ import * as wiringView from './ui/wiring-view.js';
 import * as cliView from './ui/cli-view.js';
 import * as simView from './ui/sim-view.js';
 import * as quizView from './ui/quiz-view.js';
+import * as mavlinkView from './ui/mavlink-view.js';
 
 const STORAGE_KEY = 'dronedesign:v1';
 const TABS = [
@@ -18,6 +19,7 @@ const TABS = [
   { id: 'wiring', label: '接線圖', view: wiringView },
   { id: 'cli', label: '韌體 CLI', view: cliView },
   { id: 'sim', label: '模擬飛行', view: simView },
+  { id: 'mavlink', label: 'MAVLink 解析', view: mavlinkView },
   { id: 'quiz', label: '測驗', view: quizView },
 ];
 

@@ -247,3 +247,48 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-w
 .wline.strong { fill: var(--text); }
 .footer-row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .copyright { margin: 0; text-align: center; color: var(--text); font-size: 14px; letter-spacing: .02em; }
+
+/* MAVLink 封包解析器 */
+.grid-mav { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; align-items: start; }
+@media (max-width: 960px) { .grid-mav { grid-template-columns: 1fr; } }
+.mav-input { width: 100%; min-height: 120px; resize: vertical; background: #0b1015; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; margin-bottom: 8px; }
+.mav-input:focus { outline: none; border-color: var(--accent); }
+.mav-sub { font-size: 13px; color: var(--muted); margin: 14px 0 8px; font-weight: 600; }
+.mav-examples { display: flex; flex-wrap: wrap; gap: 6px; }
+.mav-help { margin-top: 12px; }
+.mav-help summary { cursor: pointer; color: var(--accent-2); font-size: 13px; }
+.mav-help pre { font-size: 11.5px; white-space: pre; overflow-x: auto; }
+.mav-out { display: grid; gap: 12px; min-width: 0; }
+.mav-pkt { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; min-width: 0; }
+.mav-pkt.bad { border-color: rgba(255, 92, 92, .55); }
+.mav-pkt-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mav-pkt-head strong { font-size: 15px; margin-right: 4px; }
+.mav-bytes { display: flex; flex-wrap: wrap; gap: 3px; margin: 10px 0; font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.b { display: inline-block; padding: 2px 4px; border-radius: 4px; background: var(--panel-2); border-bottom: 2px solid var(--line); cursor: default; }
+.b.magic { border-color: #ff8a5c; color: #ffb08f; }
+.b.len { border-color: #ffc857; }
+.b.flags { border-color: #b48cff; }
+.b.seq { border-color: #8b9aab; }
+.b.sys { border-color: #4ea1ff; }
+.b.comp { border-color: #7cc4ff; }
+.b.msgid { border-color: #ff6fb5; color: #ff9fcf; }
+.b.payload { border-color: #37d0b5; }
+.b.crc { border-color: #3ccf7a; color: #8ff0b6; }
+.mav-pkt.bad .b.crc { border-color: var(--bad); color: var(--bad); }
+.b.sig { border-color: #c9a227; }
+.mav-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+.mav-legend i.b { width: 14px; height: 12px; padding: 0; margin-right: 4px; vertical-align: -1px; }
+.mav-crc { font-size: 13px; color: var(--muted); }
+.mav-crc code, .mav-raw { color: var(--text); }
+.mav-raw { word-break: break-all; font-size: 12px; }
+.mav-warn { color: var(--warn); font-size: 13px; }
+.mav-tables { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(320px, 2.2fr); gap: 12px; margin-top: 10px; }
+@media (max-width: 1100px) { .mav-tables { grid-template-columns: 1fr; } }
+.mav-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.mav-table td.muted, .mav-table th { white-space: nowrap; }
+.mav-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.mav-table td { padding: 4px 6px; border-bottom: 1px solid rgba(43, 54, 67, .5); vertical-align: top; word-break: break-word; }
+.mav-table td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; white-space: nowrap; }
+.mav-table td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mav-table tr.trunc td { opacity: .55; }
+.mav-table .ext { font-size: 10px; color: var(--accent-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 3px; }

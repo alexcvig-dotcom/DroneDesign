@@ -18,6 +18,7 @@
 - **接線圖**：依計算結果標示線徑、接頭、各路電流，超過額定以紅色顯示。
 - **韌體 CLI**：依機型產生 Betaflight CLI、ArduPilot 參數或 Crazyflie／ESP-Drone 參數，並提供可輸入指令的模擬終端機（`get`、`set`、`diff`、`save`、`param set` …）。
 - **模擬飛行**：第三人稱與 FPV 視角、OSD（電壓、每芯電壓、電流、mAh、壓降、高度、速度），電壓會隨負載下降；定高模式；VTOL 可在多旋翼與固定翼之間轉換。所有零件裝好並通過檢查後才能起飛。
+- **MAVLink 封包解析**：貼上十六進位位元組，自動判斷 MAVLink 1（0xFE）／2（0xFD），拆出標頭欄位、彩色位元組圖，用 X.25 CRC 加 CRC_EXTRA 驗證 checksum，並解碼 14 種常見訊息（HEARTBEAT、SYS_STATUS、ATTITUDE、GLOBAL_POSITION_INT、GPS_RAW_INT、COMMAND_LONG、COMMAND_ACK、VFR_HUD、RC_CHANNELS、BATTERY_STATUS、STATUSTEXT、PARAM_VALUE…）。支援連續資料流、v2 尾端截斷、簽章封包，附 16 個範例。
 - **測驗**：題目依機型與目前設計數值產生，附解說。
 - 進度自動存在瀏覽器（localStorage）。
 
