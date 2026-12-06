@@ -292,3 +292,24 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-w
 .mav-table td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mav-table tr.trunc td { opacity: .55; }
 .mav-table .ext { font-size: 10px; color: var(--accent-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 3px; }
+
+/* 數傳連線 */
+.mav-link .btn-row { margin-bottom: 6px; }
+.mav-baud, .mav-check { white-space: nowrap; font-size: 13px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+.mav-baud select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font: inherit; }
+.badge.warn { color: var(--warn); border-color: rgba(255, 200, 87, .4); }
+.mav-hb { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 10px 0; padding: 10px; border-radius: 10px; border: 1px solid rgba(60, 207, 122, .45); background: rgba(60, 207, 122, .06); }
+.mav-hb.lost { border-color: rgba(255, 92, 92, .5); background: rgba(255, 92, 92, .06); }
+.mav-hb span { display: block; font-size: 11px; color: var(--muted); }
+.mav-hb strong { font-size: 14px; }
+.mav-hb strong.armed { color: var(--bad); }
+.mav-stats { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin: 6px 0; }
+.mav-stats strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.mav-stats strong.bad { color: var(--bad); }
+.mav-rates { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; margin: 6px 0; }
+.mav-rates span { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-variant-numeric: tabular-nums; }
+.mav-rates span.stale { opacity: .45; }
+.mav-rates b { font-weight: 600; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+.mav-texts { font: 12px ui-monospace, Menlo, Consolas, monospace; background: #0b1015; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-top: 6px; }
+.mav-texts .sev0, .mav-texts .sev1, .mav-texts .sev2, .mav-texts .sev3 { color: var(--bad); }
+.mav-texts .sev4 { color: var(--warn); }
