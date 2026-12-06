@@ -1,4 +1,11 @@
 import { parseHex, parseStream, toHex, EXAMPLES, MESSAGES } from '../mavlink.js';
+import { LinkMonitor, SerialLink, BAUD_RATES, serialSupport, armedLabel, STREAM_REQUEST } from '../mavlink-link.js';
+
+// 連線在切換分頁／機型時保持，只有畫面會重建
+const monitor = new LinkMonitor();
+let redraw = () => {};
+const link = new SerialLink(monitor, { onChange: () => redraw() });
+let baud = 57600;
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const hex2 = (n) => `0x${n.toString(16).toUpperCase().padStart(2, '0')}`;
@@ -77,8 +84,81 @@ function headerNote(k, v, p) {
   return '';
 }
 
+const STATE_TEXT = {
+  closed: ['未連線', ''], opening: ['開啟中…', 'warn'], error: ['錯誤', 'bad'],
+  waiting: ['已開啟序列埠，等待資料…', 'warn'], noise: ['有收到資料但找不到 MAVLink 封包（鮑率可能不對）', 'bad'],
+  'no-heartbeat': ['收到 MAVLink，但還沒有飛控心跳', 'warn'], connected: ['已連上飛控', 'good'], lost: ['心跳中斷（超過 3 秒沒收到）', 'bad'],
+};
+
+function linkPanel() {
+  const sup = serialSupport();
+  return `<section class="panel mav-link">
+    <div class="panel-head"><h3>數傳／USB 連線</h3><span id="link-badge" class="badge"></span></div>
+    ${sup.ok ? `<div class="btn-row">
+      <label class="mav-baud">鮑率 <select id="link-baud">${BAUD_RATES.map((b) => `<option ${b === baud ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
+      <button class="btn small" data-link="connect" id="link-connect"></button>
+      <label class="mav-check"><input type="checkbox" id="link-hb" ${link.sendHeartbeat ? 'checked' : ''}/> 每秒送出地面站心跳</label>
+      <button class="btn small ghost" data-link="streams" id="link-streams" title="${STREAM_REQUEST.map(([n, hz]) => `${n} ${hz} Hz`).join('、')}">請求資料流</button>
+      <button class="btn small ghost" data-link="capture" id="link-capture">把最近封包送進解析器</button>
+    </div>
+    <p class="hint">數傳電台（SiK 3DR／RFD900）預設 57600；飛控 USB 直連的鮑率不影響速度，任選即可。連線前請先關閉 Mission Planner／QGroundControl，同一個 COM port 只能給一個程式用。</p>`
+    : `<p class="mav-warn">⚠ ${sup.reason}</p><p class="hint">Web Serial 只能在電腦版 Chrome／Edge 開啟本網站時使用（https 或 <code>npm start</code> 的 localhost）。嵌入式預覽框可能也會擋住序列埠。</p>`}
+    <div id="link-live"></div>
+  </section>`;
+}
+
+function liveHtml() {
+  const st = monitor.status();
+  const key = link.state === 'open' ? st.state : link.state;
+  if (link.state === 'closed' && !st.packets) return '';
+  const v = st.vehicle;
+  const ago = (ms) => (ms == null ? '—' : ms < 1000 ? `${ms} ms 前` : `${(ms / 1000).toFixed(1)} s 前`);
+  const vehicleHtml = v ? `<div class="mav-hb ${key === 'connected' ? 'ok' : 'lost'}">
+      <div><span>飛控</span><strong>${esc(v.text.autopilot)}</strong></div>
+      <div><span>機型</span><strong>${esc(v.text.type)}</strong></div>
+      <div><span>SYSID / COMPID</span><strong>${v.sysid} / ${v.compid}</strong></div>
+      <div><span>模式</span><strong>${esc(v.text.custom_mode)}</strong></div>
+      <div><span>解鎖</span><strong class="${v.armed ? 'armed' : ''}">${armedLabel(v)}</strong></div>
+      <div><span>狀態</span><strong>${esc(v.text.system_status)}</strong></div>
+      <div><span>協定</span><strong>MAVLink ${v.version}</strong></div>
+      <div><span>上次心跳</span><strong>${ago(st.sinceHeartbeat)}</strong></div>
+    </div>` : '';
+  return `${link.error ? `<p class="mav-warn">⚠ ${esc(link.error)}</p>` : ''}
+    ${link.state === 'open' ? `<p class="hint">${esc(link.info ?? '')}・${link.baudRate} baud</p>` : ''}
+    ${vehicleHtml}
+    <div class="mav-stats">
+      <span>收到 <strong>${st.bytesIn.toLocaleString()}</strong> bytes</span>
+      <span>封包 <strong>${st.packets.toLocaleString()}</strong></span>
+      <span>CRC 錯誤 <strong class="${st.crcErrors ? 'bad' : ''}">${st.crcErrors}</strong></span>
+      <span>掉包 <strong class="${st.lossPct > 5 ? 'bad' : ''}">${st.dropped}（${st.lossPct.toFixed(1)} %）</strong></span>
+      <span>送出 <strong>${link.txPackets}</strong></span>
+    </div>
+    ${st.rates.length ? `<div class="mav-rates">${st.rates.map((r) => `<span class="${r.age > 3000 ? 'stale' : ''}"><b>${r.name}</b> ${r.hz.toFixed(1)} Hz</span>`).join('')}</div>` : ''}
+    ${st.texts.length ? `<div class="mav-texts">${st.texts.slice(-5).reverse().map((t) => `<div class="sev${t.severity}">${esc(t.text)}</div>`).join('')}</div>` : ''}`;
+}
+
+function updateLink(root) {
+  const st = monitor.status();
+  const key = link.state === 'open' ? st.state : link.state;
+  const [label, cls] = STATE_TEXT[key] ?? STATE_TEXT.closed;
+  const badge = root.querySelector('#link-badge');
+  if (!badge) return;
+  badge.textContent = label;
+  badge.className = `badge ${cls}`;
+  const btn = root.querySelector('#link-connect');
+  if (btn) { btn.textContent = link.open ? '中斷連線' : '選擇 COM port 並連線'; btn.disabled = link.state === 'opening'; btn.classList.toggle('warn', link.open); }
+  const s = root.querySelector('#link-streams');
+  if (s) s.disabled = !(link.open && monitor.vehicle());
+  const c = root.querySelector('#link-capture');
+  if (c) c.disabled = !monitor.recent.length;
+  root.querySelector('#link-live').innerHTML = liveHtml();
+}
+
+let destroyTimer = () => {};
+export function destroy() { destroyTimer(); redraw = () => {}; }
+
 export function render(root, app) {
-  root.innerHTML = `<div class="grid-mav">
+  root.innerHTML = `${linkPanel()}<div class="grid-mav">
     <section class="panel">
       <div class="panel-head"><h3>MAVLink 封包解析器</h3><span class="badge" id="mav-count"></span></div>
       <textarea id="mav-in" class="mav-input" spellcheck="false" placeholder="貼上十六進位位元組，例如：FE 09 00 01 01 00 ...&#10;也接受 0xFE,0x09… 或連續的 FE0900…"></textarea>
@@ -131,6 +211,27 @@ MAVLink 2 會把酬載尾端的 0x00 截掉，接收端要補回。</pre>
   };
 
   input.addEventListener('input', run);
+
+  let pending = false;
+  redraw = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; updateLink(root); }); } };
+  const tick = setInterval(() => { if (link.open) updateLink(root); }, 500);
+  root.addEventListener('change', (e) => {
+    if (e.target.id === 'link-baud') baud = +e.target.value;
+    if (e.target.id === 'link-hb') link.sendHeartbeat = e.target.checked;
+  });
+  root.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-link]')?.dataset.link;
+    if (act === 'connect') link.open ? link.disconnect() : link.connect(baud);
+    if (act === 'streams') app.toast((await link.requestStreams()) ? '已送出 SET_MESSAGE_INTERVAL 指令' : '還沒收到飛控心跳', 'info');
+    if (act === 'capture') {
+      input.value = monitor.recent.slice(-12).map((b) => toHex(b)).join('\n');
+      note.textContent = `從序列埠擷取的最近 ${Math.min(12, monitor.recent.length)} 個封包`;
+      run();
+      root.querySelector('.grid-mav').scrollIntoView({ behavior: 'smooth' });
+    }
+  });
+  destroyTimer = () => clearInterval(tick);
+  updateLink(root);
   root.addEventListener('click', (e) => {
     const ex = EXAMPLES.find((x) => x.id === e.target.closest('[data-ex]')?.dataset.ex);
     if (ex) { input.value = toHex(ex.bytes); note.textContent = ex.note; run(); }

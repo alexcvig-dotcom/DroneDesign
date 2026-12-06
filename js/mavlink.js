@@ -320,7 +320,7 @@ function tryPacket(bytes, i) {
   const magic = bytes[i];
   const v2 = magic === MAGIC_V2;
   const hdrLen = v2 ? 10 : 6;
-  if (i + 2 > bytes.length) return null;
+  if (i + 2 > bytes.length) return { truncated: true, need: hdrLen + 2, have: bytes.length - i };
   const len = bytes[i + 1];
   if (i + hdrLen > bytes.length) return { truncated: true, need: hdrLen + len + 2, have: bytes.length - i };
   const incompat = v2 ? bytes[i + 2] : 0;
