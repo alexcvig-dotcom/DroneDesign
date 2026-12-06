@@ -6,6 +6,14 @@
 
 純前端（HTML + ES Modules），**沒有任何相依套件、不需要建置**，可直接部署到 Vercel、GitHub Pages 或任何靜態主機。
 
+## 網站連結
+
+- **正式網站（GitHub Pages）**：<https://alexcvig-dotcom.github.io/DroneDesign/>
+  - 需要在 repo 的 **Settings → Pages** 將來源設為 `Deploy from a branch`、分支 `main`、資料夾 `/ (root)`，網址才會生效。
+- **預覽版（Claude Artifact）**：<https://claude.ai/artifact/VbcEjbNmttMcBSVWbJzS3c>
+  - 預設只有擁有者看得到，要分享請在該頁面的分享選單開放。
+- **原始碼**：<https://github.com/alexcvig-dotcom/DroneDesign>
+
 ## 功能
 
 - **14 種機型**：5" 自由式、5" 競速、Tiny Whoop、2.5" 牙籤機、3" Cinewhoop、7" 長程、450 教學機、10" 測繪機、X8 同軸電影機、物流配送機、農業噴灑六軸、VTOL（Quadplane）、Crazyflie、ESP32-C3 自製微型機。
@@ -17,7 +25,7 @@
   - 馬達最大電流、推重比、懸停油門
 - **接線圖**：依計算結果標示線徑、接頭、各路電流，超過額定以紅色顯示。
 - **韌體 CLI**：依機型產生 Betaflight CLI、ArduPilot 參數或 Crazyflie／ESP-Drone 參數，並提供可輸入指令的模擬終端機（`get`、`set`、`diff`、`save`、`param set` …）。
-- **模擬飛行**：第三人稱與 FPV 視角、OSD（電壓、每芯電壓、電流、mAh、壓降、高度、速度），電壓會隨負載下降；定高模式；VTOL 可在多旋翼與固定翼之間轉換。所有零件裝好並通過檢查後才能起飛。
+- **模擬飛行**：寫實場景（透視貼圖地面、雲層天空、霧氣、有光影的樹木與機體）、第三人稱與 FPV 視角、飛行儀表板（水平儀、高度儀、航向儀、爬升率表）、OSD（電壓、每芯電壓、電流、mAh、壓降、高度、速度），電壓會隨負載下降；定高模式；VTOL 可在多旋翼與固定翼之間轉換。所有零件裝好並通過檢查後才能起飛。
 - **MAVLink 封包解析**：貼上十六進位位元組，自動判斷 MAVLink 1（0xFE）／2（0xFD），拆出標頭欄位、彩色位元組圖，用 X.25 CRC 加 CRC_EXTRA 驗證 checksum，並解碼 14 種常見訊息（HEARTBEAT、SYS_STATUS、ATTITUDE、GLOBAL_POSITION_INT、GPS_RAW_INT、COMMAND_LONG、COMMAND_ACK、VFR_HUD、RC_CHANNELS、BATTERY_STATUS、STATUSTEXT、PARAM_VALUE…）。支援連續資料流、v2 尾端截斷、簽章封包，附 16 個範例。
   - **數傳／USB 連線**：用 Web Serial（電腦版 Chrome／Edge，需 https 或 localhost）選擇 COM port 與鮑率，即時顯示飛控心跳（飛控、機型、SYSID、飛行模式、解鎖狀態）、封包速率、CRC 錯誤、掉包率與 STATUSTEXT；可每秒送地面站心跳、用 SET_MESSAGE_INTERVAL 請求資料流，並把收到的封包送進解析器。
   - **飛航儀表**：水平儀（姿態儀）、高度儀、航向儀、爬升率表，可用數傳即時資料、解析器裡的封包或示範動畫驅動。
