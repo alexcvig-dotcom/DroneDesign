@@ -1,4 +1,5 @@
 import { MODELS, MODEL_BY_ID } from './data/models.js';
+import { groupByCaa, caaClassOf, CAA_BY_ID } from './data/caa.js';
 import { createBuild, defaultSelection, liveStats, designReport, readiness, isReadyForChecks } from './build.js';
 import { formatMass, formatMinutes } from './physics.js';
 import { droneIcon } from './ui/drone-svg.js';
@@ -135,7 +136,7 @@ function cardMarks(m) {
 
 function renderPicker() {
   const nav = document.getElementById('model-picker');
-  nav.innerHTML = MODELS.map((m) => {
+  const card = (m) => {
     const active = m.id === app.model.id;
     return `<button class="model-card ${active ? 'active' : ''}" data-model="${m.id}" title="${m.name}${active ? '（目前選擇）' : ''}" aria-pressed="${active}">
       ${m.id === BEGINNER_ID ? '<span class="rec">新手建議</span>' : ''}
@@ -143,8 +144,15 @@ function renderPicker() {
       <span class="label">${m.short}</span>
       <span class="cat">${m.category}<span class="marks">${cardMarks(m)}</span></span>
     </button>`;
-  }).join('');
+  };
+  // 依民航局構造分類分組
+  nav.innerHTML = groupByCaa(MODELS).map((g) => `<section class="model-group ${g.models.length ? '' : 'empty'}" aria-label="${g.name}">
+      <h3 class="group-label" title="${g.desc}">${g.name}<small>${g.models.length}</small></h3>
+      <div class="group-cards">${g.models.length ? g.models.map(card).join('') : `<div class="model-card placeholder" title="${g.desc}"><span class="label">尚無機型</span><span class="cat">${g.short}</span></div>`}</div>
+    </section>`).join('');
   revealActive('model-picker', '.model-card.active');
+  const cur = caaClassOf(app.model);
+  document.getElementById('caa-nav').innerHTML = groupByCaa(MODELS).map((g) => `<button class="caa-chip ${g.id === cur ? 'active' : ''}" data-caa="${g.id}" title="${g.desc}" aria-pressed="${g.id === cur}">${g.name}<small>${g.models.length}</small></button>`).join('');
 }
 
 /** 把選中的卡片／分頁捲進可視範圍（只捲水平，不動整頁）。 */
@@ -198,7 +206,8 @@ function renderHead() {
   fig.innerHTML = photo ? `<img src="${photo.file}" alt="${m.name}的真實照片" loading="lazy" decoding="async" /><figcaption>${creditHtml(photo)}</figcaption>` : '';
   const fw = { betaflight: 'Betaflight', ardupilot: 'ArduPilot', crazyflie: 'Crazyflie 韌體', espdrone: 'ESP-Drone' }[m.firmware];
   const layout = { quadx: '四軸 X', hex6x: '六軸 X', x8coax: 'X8 同軸', quadplane: 'Quadplane VTOL' }[m.layout];
-  document.getElementById('model-tags').innerHTML = [layout, `${m.motorCount} 升力馬達`, `軸距 ${m.wheelbase} mm`, fw].map((t) => `<span class="tag">${t}</span>`).join('');
+  const caa = CAA_BY_ID[caaClassOf(m)];
+  document.getElementById('model-tags').innerHTML = `<span class="tag caa" title="民航局構造分類：${caa.desc}">${caa.name}</span>` + [layout, `${m.motorCount} 升力馬達`, `軸距 ${m.wheelbase} mm`, fw].map((t) => `<span class="tag">${t}</span>`).join('');
 }
 
 export function renderStats() {
@@ -255,6 +264,13 @@ function selectModel(id) {
 document.getElementById('model-picker').addEventListener('click', (e) => {
   const b = e.target.closest('[data-model]');
   if (b) selectModel(b.dataset.model);
+});
+document.getElementById('caa-nav').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-caa]');
+  if (!b) return;
+  const box = document.getElementById('model-picker');
+  const g = box.querySelectorAll('.model-group')[[...b.parentElement.children].indexOf(b)];
+  if (g) box.scrollTo({ left: g.offsetLeft - box.offsetLeft - 8, behavior: 'smooth' });
 });
 document.getElementById('tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tab]');
