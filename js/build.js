@@ -99,8 +99,29 @@ export function assemblyOrder(model) {
   return done;
 }
 
+/**
+ * 下一個可安裝的零件。螺旋槳要等馬達方向測試通過才裝（安全規則），
+ * 所以測試前會跳過螺旋槳；回傳 null 代表沒有可以裝的。
+ */
 export function nextInstallable(model, build) {
-  return assemblyOrder(model).find((id) => canInstall(model, build, id).ok) ?? null;
+  const propsLater = !build.checks.motors;
+  return assemblyOrder(model).find((id) => !(propsLater && isPropPart(model, id)) && canInstall(model, build, id).ok) ?? null;
+}
+
+export function isPropPart(model, id) {
+  return model.parts.find((p) => p.id === id)?.cat === 'prop';
+}
+
+/** 一次組裝螺旋槳以外的所有零件（螺旋槳等通電檢查通過後再裝）。 */
+export function assembleAllButProps(model, build) {
+  let b = build;
+  for (const id of assemblyOrder(model)) if (!isPropPart(model, id) && !b.installed.includes(id)) b = install(model, b, id).build;
+  return b;
+}
+
+/** 除螺旋槳外是否都裝好了（通電檢查的前提）。 */
+export function isReadyForChecks(model, build) {
+  return model.parts.every((p) => p.cat === 'prop' || build.installed.includes(p.id));
 }
 
 export function nextRemovable(model, build) {
@@ -161,11 +182,26 @@ export function liveStats(model, build, sel) {
   return { weightG, auwG, thrustG, tw, flightMin, hover, powered, complete: isComplete(model, build), installedCount: build.installed.length, totalParts: model.parts.length };
 }
 
+/**
+ * 槳徑與機架相容性。四軸 X 相鄰馬達距離 = 軸距 ÷ √2，槳徑需小於此距離並留約 5% 間隙；
+ * 其他構型（六軸、X8、VTOL）以 model.maxPropIn 指定，未指定則不檢查。
+ */
+export function propFit(model, prop) {
+  const spacingMm = model.layout === 'quadx' ? model.wheelbase / Math.SQRT2 : null;
+  const maxIn = model.maxPropIn ?? (spacingMm ? (spacingMm * 0.95) / 25.4 : Infinity);
+  return { ok: prop.d <= maxIn + 1e-9, maxIn, spacingMm: spacingMm ?? 0, value: prop.d };
+}
+
 /** 設計計算機：以完整起飛重量分析。 */
 export function designReport(model, sel) {
   const design = designFor(model, sel);
   const auw = fullWeight(model, sel);
   const report = analyze(design, auw);
+  // 推力表以滿電計算，另給一個滿電懸停點，讓表格與懸停油門可以互相對照
+  report.hoverFull = hoverPoint(design, auw, 1);
+  const fit = propFit(model, design.prop);
+  report.checks.prop = fit;
+  if (!fit.ok) report.warnings.unshift({ key: 'prop', text: `⚠ 不相容：${design.prop.name} 直徑 ${(design.prop.d * 25.4).toFixed(0)} mm 超過此機架可用上限約 ${(fit.maxIn * 25.4).toFixed(0)} mm（${fit.maxIn.toFixed(1)} 吋）。軸距 ${model.wheelbase} mm 的相鄰馬達只相距 ${fit.spacingMm.toFixed(0)} mm，槳會互相打到或打到機架。` });
   if (model.vtol) report.cruise = cruiseEstimate(design, auw, { speed: model.vtol.cruiseSpeed, liftToDrag: model.vtol.liftToDrag });
   return { design, auw, ...report };
 }

@@ -2,6 +2,7 @@ import { droneSvg } from './drone-svg.js';
 import { wiredReversed } from '../build.js';
 import { motorLayout } from '../data/models.js';
 import { operatingPoint } from '../physics.js';
+import { mainPowerSpec } from '../cli.js';
 import { dirName, posName } from '../quiz.js';
 
 let mt = null; // 馬達測試的暫存狀態
@@ -52,6 +53,7 @@ function onClick(e, root, app) {
     return;
   }
   if (act === 'plug') {
+    if (mt.msgBad) { mt.msg = ''; mt.msgBad = false; }
     if (!app.power) {
       if (!app.ready.smoke.ok) return app.toast(app.ready.smoke.reason, 'bad');
       if (!build.checks.smoke) return app.toast('第一次通電必須先接限流器做冒煙測試', 'bad');
@@ -90,9 +92,19 @@ function onClick(e, root, app) {
   }
   if (act === 'gotobuild') return app.goto('build');
   if (act === 'gotosim') return app.goto('sim');
-  if (!app.ready.motors.ok && act !== 'reset') return app.toast(app.ready.motors.reason, 'bad');
   const m = mt.motors[i];
-  if (act === 'spin' && !app.power) return app.toast('馬達測試需要插上電池（只接 USB 時電調沒有電，馬達不會轉）', 'bad');
+  // 被擋下的操作一律在面板內顯示原因與下一步，不可靜默
+  if (!app.ready.motors.ok && act !== 'reset') {
+    mt.msg = `M${m?.num ?? ''} 無法轉動：${app.ready.motors.reason}`;
+    mt.msgBad = true;
+    return draw(root, app);
+  }
+  if (act === 'spin' && !app.power) {
+    mt.msg = `M${m.num} 沒有反應：馬達測試需要插上電池（只接 USB 時電調沒有電，馬達不會轉）。請先按下方「插上電池」。`;
+    mt.msgBad = true;
+    return draw(root, app);
+  }
+  mt.msgBad = false;
   if (act === 'spin') {
     app.log(`馬達測試：M${m.num} 以 5% 油門轉動`);
     mt.motors.forEach((x) => { x.spinning = false; });
@@ -146,7 +158,8 @@ function draw(root, app) {
   mtEl.innerHTML = `
     <div class="panel-head"><h3>2. 馬達方向測試</h3>${badge(build.checks.motors)}</div>
     <p>在韌體的馬達分頁逐一轉動馬達（<strong>螺旋槳必須拆下</strong>），確認轉向和配置圖一致。</p>
-    ${ready.motors.ok ? '' : `<p class="warn-box">${ready.motors.reason}</p>`}
+    ${ready.motors.ok ? '' : `<div class="warn-box block-box"><span>${ready.motors.reason}</span>${blockActions(app)}</div>`}
+    ${ready.motors.ok && !app.power ? '<div class="warn-box block-box"><span>電池未插上：馬達測試需要通電。</span><button class="btn small" data-act="plug">插上電池</button></div>' : ''}
     <div class="motor-test ${ready.motors.ok ? '' : 'disabled'}">
       <div class="drone-stage small">${droneSvg(model, { installed: build.installed, sel: app.sel, size: 280, showDirs: true, motorState })}</div>
       <div class="motor-list">
@@ -159,7 +172,7 @@ function draw(root, app) {
         </div>`).join('')}
       </div>
     </div>
-    <p class="msg">${mt.msg || '綠色箭頭為應有轉向；轉動後若出現紅色箭頭表示接反。'}</p>`;
+    <p class="msg ${mt.msgBad ? 'bad' : ''}" aria-live="polite">${mt.msg || '綠色箭頭為應有轉向；轉動後若出現紅色箭頭表示接反。'}</p>`;
 
   drawPowerAcc(root, app);
   const items = [
@@ -182,7 +195,7 @@ function drawPowerAcc(root, app) {
   root.querySelector('#power').innerHTML = `
     <div class="panel-head"><h3>電池</h3><span class="badge ${app.power ? 'warn' : ''}">${app.power ? '已插上' : '已拔下'}</span></div>
     <p>冒煙測試通過、拿掉限流器後，才直接插電池。馬達測試與加速度計校正都需要通電；<strong>裝或拆螺旋槳前一定要先拔電池</strong>。</p>
-    <div class="power-plug ${app.power ? 'on' : ''}" aria-hidden="true"><span class="plug-a">XT60</span><span class="plug-gap"></span><span class="plug-b">電池</span></div>
+    <div class="power-plug ${app.power ? 'on' : ''}" aria-hidden="true"><span class="plug-a">${mainPowerSpec(app.model, app.report).connector}</span><span class="plug-gap"></span><span class="plug-b">電池</span></div>
     <div class="btn-row"><button class="btn ${app.power ? 'warn' : ''}" data-act="plug" ${build.checks.smoke ? '' : 'disabled'}>${app.power ? '拔下電池' : '插上電池'}</button>
       ${build.checks.smoke ? '' : '<span class="muted">先完成冒煙測試</span>'}</div>`;
   const tilt = Math.hypot(level.pitch, level.roll);
@@ -206,6 +219,18 @@ function drawPowerAcc(root, app) {
       <button class="btn" data-act="acc" ${ready.acc.ok ? '' : 'disabled'}>校正加速度計</button>
     </div>
     ${level.msg ? `<p class="msg ${level.bad ? 'bad' : ''}">${level.msg}</p>` : ''}`;
+}
+
+/** 馬達測試被擋時的下一步按鈕。 */
+function blockActions(app) {
+  const { build } = app;
+  if (build.installed.includes('props')) {
+    return app.power
+      ? '<button class="btn small warn" data-act="plug">1. 拔下電池</button><button class="btn small ghost" data-act="gotobuild">2. 回組裝頁拆槳</button>'
+      : '<button class="btn small" data-act="gotobuild">回組裝頁拆下螺旋槳</button>';
+  }
+  if (!app.ready.smoke.ok) return '<button class="btn small" data-act="gotobuild">前往組裝</button>';
+  return '';
 }
 
 function badge(ok) { return `<span class="badge ${ok ? 'good' : ''}">${ok ? '通過' : '未完成'}</span>`; }

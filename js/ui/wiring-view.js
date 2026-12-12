@@ -1,15 +1,12 @@
 import { CHEMISTRY } from '../data/catalog.js';
 import { motorLayout } from '../data/models.js';
-import { connectorFor } from '../cli.js';
+import { escProtocol, wireGauge, mainPowerSpec, BURST_FACTOR } from '../cli.js';
 import { posName } from '../quiz.js';
 import { partCardHtml } from './part-card.js';
 
 let selected = null;
 
-export function wireGauge(amps) {
-  const table = [[3, 28], [6, 26], [10, 22], [20, 18], [35, 16], [55, 14], [80, 12], [120, 10], [200, 8], [300, 6], [Infinity, 4]];
-  return table.find(([a]) => amps <= a)[1];
-}
+export { wireGauge };
 
 const UART = { rx: 'UART1（CRSF）', vtx: 'UART2（MSP／SmartAudio）', gps: 'UART3（GPS）', rtk: 'UART4（RTK）', cam: '視訊 + 5V', deck: '擴充排針（I²C／SPI）', airspeed: 'I²C', servos: 'PWM 輸出 1–4', winch: 'PWM 輸出 9', chute: 'PWM 輸出 10', pump: 'PWM 輸出 11', radar: 'UART5', canopy: null };
 
@@ -54,7 +51,7 @@ function draw(root, app) {
   const periph = model.parts.filter((p) => p.electrical && UART[p.id]);
   const H = Math.max(600, 140 + n * 64, 2 * (periph.length * 50 + 110));
   const mainA = r.full.batteryA;
-  const burstA = mainA * 0.6; // 滿油門多為短暫爆發，線材與接頭以約 60% 峰值選用
+  const pw = mainPowerSpec(model, r);
   const brushed = design.motor.brushed;
   const separate = model.parts.find((p) => p.id === 'esc')?.qty === 'motors';
   const escOk = r.checks.esc.ok;
@@ -63,7 +60,7 @@ function draw(root, app) {
   const out = [];
 
   // 電池
-  out.push(box(20, H / 2 - 70, 190, 150, '電池', [b.name, `${(b.cells * chem.full).toFixed(1)} V 滿電`, `最大持續 ${r.battMaxA.toFixed(0)} A`, `接頭 ${connectorFor(mainA * 0.45)}`, battOk ? '放電能力足夠' : '⚠ C 值不足'], battOk ? '' : 'bad', 'battery'));
+  out.push(box(20, H / 2 - 70, 190, 150, '電池', [b.name, `${(b.cells * chem.full).toFixed(1)} V 滿電`, `最大持續 ${r.battMaxA.toFixed(0)} A`, `接頭 ${pw.connector}`, battOk ? '放電能力足夠' : '⚠ C 值不足'], battOk ? '' : 'bad', 'battery'));
 
   // 配電 / 電調
   const escX = 330, escY = H / 2 - 90, escW = 200, escH = 180;
@@ -73,13 +70,13 @@ function draw(root, app) {
     : separate
       ? [`總電流 ${mainA.toFixed(0)} A`, `${n} 顆分離式電調`, `每顆 ${model.esc.ratingA} A`, '電源模組 → 飛控']
       : [`額定 ${model.esc.ratingA} A × ${n}`, `滿油門 ${r.escTotalA.toFixed(0)} A`, `每路 ${r.full.motorA.toFixed(1)} A`, escOk ? '負載正常' : '⚠ 電調過載'], escOk ? '' : 'bad', (separate ? model.parts.find((p) => p.cat === 'pdb')?.id : model.parts.find((p) => p.cat === 'esc' || p.isEsc)?.id) ?? ''));
-  out.push(wire(210, H / 2, escX, H / 2, battOk ? 'power' : 'power bad', `${wireGauge(burstA)} AWG`, `峰值 ${mainA.toFixed(0)} A`));
+  out.push(wire(210, H / 2, escX, H / 2, battOk ? 'power' : 'power bad', `${pw.connector}・${pw.awg} AWG`, pw.burst ? `峰值 ${mainA.toFixed(0)} A（短時）` : `連續 ${mainA.toFixed(0)} A`));
 
   // 飛控
   const fcX = 330, fcY = 30, fcW = 200, fcH = 110;
   const fcPart = model.parts.find((p) => p.cat === 'fc');
   out.push(box(fcX, fcY, fcW, fcH, fcPart?.name ?? '飛控', [{ betaflight: 'Betaflight', ardupilot: 'ArduPilot', crazyflie: 'Crazyflie 韌體', espdrone: 'ESP-Drone' }[model.firmware], `混控 ${model.layout.toUpperCase()}`, '電壓／電流感測'], '', fcPart?.id ?? ''));
-  if (!brushed) out.push(`<g class="wire signal"><path d="M${fcX + fcW / 2},${fcY + fcH} L${fcX + fcW / 2},${escY}"/><text x="${fcX + fcW / 2 + 8}" y="${(fcY + fcH + escY) / 2}">${design.prop.d < 3 ? 'DShot300' : 'DShot600'} ×${n}・電流計</text></g>`);
+  if (!brushed) out.push(`<g class="wire signal"><path d="M${fcX + fcW / 2},${fcY + fcH} L${fcX + fcW / 2},${escY}"/><text x="${fcX + fcW / 2 + 8}" y="${(fcY + fcH + escY) / 2}">${escProtocol(model, design).name} ×${n}・電流計</text></g>`);
 
   // 周邊
   periph.forEach((p, i) => {
@@ -103,7 +100,7 @@ function draw(root, app) {
       out.push(wire(escX + escW, H / 2, ex, yy, 'power thin', ''));
       out.push(wire(ex + 70, yy, mx + 8, yy, escOk ? 'phase' : 'phase bad', brushed ? '' : '三相'));
     } else {
-      out.push(wire(escX + escW, H / 2 - 60 + (i * 120) / Math.max(1, n - 1), mx + 8, yy, escOk ? 'phase' : 'phase bad', i === 0 ? (brushed ? '2 線' : `三相・${wireGauge(r.full.motorA * 0.6)} AWG`) : ''));
+      out.push(wire(escX + escW, H / 2 - 60 + (i * 120) / Math.max(1, n - 1), mx + 8, yy, escOk ? 'phase' : 'phase bad', i === 0 ? (brushed ? '2 線' : `三相・${wireGauge(r.full.motorA * (pw.burst ? BURST_FACTOR : 1))} AWG`) : ''));
     }
   });
   if (model.vtol) {
@@ -114,7 +111,8 @@ function draw(root, app) {
   root.querySelector('#wiring').innerHTML = `<svg viewBox="0 0 960 ${H}" class="wiring-svg" role="img" aria-label="${model.name} 接線圖">${out.join('')}</svg>`;
   root.querySelector('#legend').innerHTML = `
     <span><i class="lg power"></i>主電源</span><span><i class="lg phase"></i>馬達相線</span><span><i class="lg signal"></i>電調訊號</span><span><i class="lg data"></i>資料／UART</span><span><i class="lg bad"></i>超過額定</span>
-    <p class="hint">點選方塊可查看零件說明。線徑依滿油門電流估算。接收機 TX 接飛控 RX、RX 接 TX；圖傳天線未接上前不要通電。</p>`;
+    <p class="hint">主電源：${pw.note}</p>
+    <p class="hint">點選方塊可查看零件說明。接收機 TX 接飛控 RX、RX 接 TX；圖傳天線未接上前不要通電。</p>`;
   drawCard(root, app);
 }
 

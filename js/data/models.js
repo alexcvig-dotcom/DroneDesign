@@ -22,11 +22,11 @@ function fpvParts({ frameW, frameName, fcName = '飛控 F7', rxName = 'ELRS 2.4G
 }
 
 /** 大型多旋翼（分離式電調、飛控 + GPS、配電板） */
-function heavyParts({ frameW, frameName, escW, fcName = '飛控（ArduPilot）', payload = [], extras = [] }) {
+function heavyParts({ frameW, frameName, escW, fcName = '飛控（ArduPilot）', payload = [], extras = [], pdb = null }) {
   return [
     part('frame', frameName, frameW, [], { cat: 'frame', tip: '機臂鎖緊後檢查是否有晃動。' }),
     part('motors', '馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor', tip: '馬達底座螺絲上螺絲膠。' }),
-    part('pdb', '配電板與電源模組', 45, ['frame'], { cat: 'pdb', electrical: true, tip: '電源模組量測電壓電流並回報飛控。' }),
+    pdb ?? part('pdb', '配電板與電源模組', 45, ['frame'], { cat: 'pdb', electrical: true, tip: '電源模組量測電壓電流並回報飛控。' }),
     part('esc', '分離式電調', 'esc', ['frame', 'pdb'], { qty: 'motors', cat: 'esc', electrical: true, unitW: escW, tip: '每顆電調裝在機臂下方，利用槳下氣流散熱。' }),
     part('fc', fcName, 40, ['pdb'], { cat: 'fc', electrical: true, tip: '飛控需裝在減震座上，箭頭朝前。' }),
     part('gps', 'GPS／羅盤', 35, ['fc'], { cat: 'gps', electrical: true, tip: '羅盤要遠離電源線，避免磁干擾。' }),
@@ -127,7 +127,9 @@ export const MODELS = [
     esc: { name: '分離式電調 30A', ratingA: 30, w: 25 },
     options: { battery: ['b3s2200', 'b3s3300'], motor: ['m2212'], prop: ['p8045', 'p9045', 'p1045'] },
     defaults: { battery: 'b3s3300', motor: 'm2212', prop: 'p1045' },
-    parts: heavyParts({ frameW: 280, frameName: '450mm 機架（含整合配電板）', escW: 25 }),
+    // 機架下板已整合配電板，不再另列配電板；只加電源模組量測電壓電流
+    parts: heavyParts({ frameW: 280, frameName: '450mm 機架（含整合配電板）', escW: 25,
+      pdb: part('pdb', '電源模組（電壓／電流感測）', 20, ['frame'], { cat: 'pdb', electrical: true, tip: '機架已有整合配電板；電源模組串在電池與配電板之間，量測電壓電流並供電給飛控。' }) }),
     sim: { drag: 0.6, maxAngle: 30, yawRate: 90, fpvTilt: 0 },
   },
   {
@@ -175,6 +177,7 @@ export const MODELS = [
     firmware: 'ardupilot', minTw: 1.6, avionicsA: 3,
     summary: '30 吋槳六軸機帶 10 公升藥箱，以 12S 高壓電池驅動，搭配雷達仿地與 RTK 規劃噴灑航線。',
     esc: { name: '動力套件內建電調 80A', ratingA: 80, w: 0 },
+    escProtocol: 'PWM', // 農業動力套件的整合電調多為 PWM 輸入
     options: { battery: ['b12s16000', 'b12s22000', 'b14s30000'], motor: ['m8120', 'm9235'], prop: ['p3011', 'p3410'] },
     defaults: { battery: 'b12s22000', motor: 'm8120', prop: 'p3011' },
     parts: heavyParts({ frameW: 9500, frameName: '六軸摺疊機架', escW: 0, payload: [

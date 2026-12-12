@@ -19,13 +19,54 @@ export function safeOutputLimit(design) {
   return Math.floor(lo * 100);
 }
 
-function connectorFor(amps) {
-  if (amps <= 8) return 'PH2.0／BT2.0';
-  if (amps <= 30) return 'XT30';
-  if (amps <= 60) return 'XT60';
-  if (amps <= 90) return 'XT90';
-  return 'AS150';
+/**
+ * 電調協定的單一資料來源：接線圖、CLI 參數都讀這裡，避免各寫各的。
+ * ArduPilot MOT_PWM_TYPE：0=Normal PWM、5=DShot300、6=DShot600（依 ArduPilot 原始碼 AP_MotorsMulticopter 的參數定義）。
+ */
+export const AP_PWM_TYPE = { PWM: 0, DShot300: 5, DShot600: 6 };
+export function escProtocol(model, design) {
+  if (design.motor.brushed) return { name: '有刷 PWM', label: 'PWM 直接驅動有刷馬達', ap: null, bf: null };
+  const name = model.escProtocol ?? (design.prop.d < 3 ? 'DShot300' : 'DShot600');
+  return { name, label: name === 'PWM' ? '一般 PWM（1000–2000 µs）' : `${name} 數位協定`, ap: AP_PWM_TYPE[name], bf: name.toUpperCase() };
 }
+
+/** 主電源接頭的常用連續額定（A）。超過 AS150 時以多組並聯表示。 */
+export const CONNECTORS = [['PH2.0／BT2.0', 8], ['XT30', 30], ['XT60', 60], ['XT90', 90], ['AS150', 150]];
+
+function connectorFor(amps) {
+  const hit = CONNECTORS.find(([, a]) => amps <= a);
+  if (hit) return hit[0];
+  return `AS150 ×${Math.ceil(amps / 150)} 並聯`;
+}
+
+/** 矽膠線線徑（AWG）與常用連續載流（A），以機上短線、通風良好為前提。 */
+export const WIRE_TABLE = [[3, 28], [6, 26], [10, 22], [20, 18], [35, 16], [55, 14], [80, 12], [120, 10], [200, 8], [300, 6], [Infinity, 4]];
+export function wireGauge(amps) {
+  return WIRE_TABLE.find(([a]) => amps <= a)[1];
+}
+
+/** FPV 穿越機的滿油門只是短時爆發，連續選用電流取峰值的 45%；其他機型以滿油門電流選用。 */
+export const BURST_FACTOR = 0.45;
+export function isBurstProfile(model) {
+  return model.firmware === 'betaflight';
+}
+
+/**
+ * 主電源（電池→配電）接頭與線徑建議的單一來源：接線圖、通電檢查都讀這裡。
+ * report 為 designReport 的結果（需要 full.batteryA）。
+ */
+export function mainPowerSpec(model, report) {
+  const peakA = report.full.batteryA;
+  const burst = isBurstProfile(model);
+  const sizingA = burst ? peakA * BURST_FACTOR : peakA;
+  const connector = connectorFor(sizingA);
+  const awg = wireGauge(sizingA);
+  const note = burst
+    ? `滿油門 ${peakA.toFixed(0)} A 只是數秒的短時峰值；以約 ${sizingA.toFixed(0)} A 選用 ${connector}＋${awg} AWG。長時間滿油門會讓接頭過熱。`
+    : `以滿油門 ${peakA.toFixed(0)} A 作為連續電流選用 ${connector}＋${awg} AWG（爬升、抗風時可能長時間大油門）。`;
+  return { peakA, sizingA, burst, connector, awg, note };
+}
+
 export { connectorFor };
 
 /** 產生參數表：[{ key, value, comment }] */
@@ -40,10 +81,10 @@ export function generateParams(model, design, report) {
   const add = (key, value, comment = '') => P.push({ key, value: String(value), comment });
 
   if (fw === 'betaflight') {
-    const small = design.prop.d < 3;
+    const proto = escProtocol(model, design);
     add('mixer', MIXER[model.layout], `${model.motorCount} 軸混控`);
     add('serialrx_provider', 'CRSF', 'ELRS 接收機使用 CRSF 協定');
-    add('motor_pwm_protocol', small ? 'DSHOT300' : 'DSHOT600', '數位電調協定');
+    add('motor_pwm_protocol', proto.bf, '數位電調協定（與接線圖一致）');
     add('dshot_bidir', 'ON', '雙向 DShot：RPM 濾波需要');
     add('motor_poles', design.motor.w < 5 ? 12 : 14, '馬達磁極數');
     add('yaw_motors_reversed', 'OFF', 'OFF＝槳內轉（props in）');
@@ -71,7 +112,8 @@ export function generateParams(model, design, report) {
     add(`${pre}FRAME_CLASS`, cls, { 1: '四軸', 2: '六軸', 4: 'X8 同軸八軸' }[cls]);
     add(`${pre}FRAME_TYPE`, 1, 'X 型');
     const mot = pre ? 'Q_M_' : 'MOT_';
-    add(`${mot}PWM_TYPE`, design.esc.ratingA >= 40 ? 6 : 0, design.esc.ratingA >= 40 ? 'DShot600' : '一般 PWM');
+    const proto = escProtocol(model, design);
+    add(`${mot}PWM_TYPE`, proto.ap, `${proto.ap}＝${proto.name}（與接線圖一致）`);
     add(`${mot}BAT_VOLT_MAX`, (cells * chem.full).toFixed(1), '推力補償上限');
     add(`${mot}BAT_VOLT_MIN`, (cells * chem.empty).toFixed(1), '推力補償下限');
     add(`${mot}THST_HOVER`, hoverThr.toFixed(2), '懸停油門（由計算機估計）');

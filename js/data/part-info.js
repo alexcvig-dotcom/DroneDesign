@@ -3,6 +3,7 @@
 import { resolveSelection, partWeight, partQty } from '../build.js';
 import { CHEMISTRY } from './catalog.js';
 import { unitPrice } from '../cost.js';
+import { escProtocol } from '../cli.js';
 
 export const ROLE = {
   frame: '機架是所有零件的骨架。要夠剛性（振動少，飛控才量得準），也要能在撞擊時保護電子零件。',
@@ -30,7 +31,7 @@ function specOf(model, part, sel) {
     const wh = (b.cells * CHEMISTRY[b.chem].nominal * b.mAh) / 1000;
     return `${b.name}・${wh.toFixed(1)} Wh・最大 ${((b.mAh / 1000) * b.C).toFixed(0)} A`;
   }
-  if (part.id === 'esc') return `${model.esc.name}・額定 ${model.esc.ratingA} A`;
+  if (part.id === 'esc' || part.isEsc) return `${model.esc.name}・每路額定 ${model.esc.ratingA} A・${escProtocol(model, r).name}`;
   return '';
 }
 

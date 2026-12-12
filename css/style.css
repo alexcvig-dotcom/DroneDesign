@@ -103,6 +103,8 @@ code, kbd, pre { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .drone-svg .front-mark text { fill: var(--muted); font-size: 11px; text-anchor: middle; }
 .drone-svg .dir { stroke: var(--good); stroke-width: 2.5; }
 .drone-svg .dir.wrong { stroke: var(--bad); }
+.drone-svg text.dirlabel { stroke: none; fill: var(--good); font-size: 11px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.drone-svg text.dirlabel.wrong { fill: var(--bad); }
 .drone-svg .spin line { stroke: #fff; stroke-width: 3; stroke-linecap: round; }
 .drone-svg .spin { animation: spin .25s linear infinite; }
 .drone-svg .spin.ccw { animation-direction: reverse; }
@@ -132,7 +134,11 @@ code, kbd, pre { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .blink { animation: blink .6s steps(2) infinite; color: var(--warn); }
 @keyframes blink { 50% { opacity: .2; } }
 .motor-test { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: start; }
-.motor-test.disabled { opacity: .5; pointer-events: none; }
+.motor-test.disabled .drone-stage { opacity: .5; }
+.motor-test.disabled .motor-item .btn { opacity: .55; }
+.next-step { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between; background: rgba(55, 208, 181, .08); border: 1px solid rgba(55, 208, 181, .35); padding: 8px 12px; border-radius: 8px; margin: 8px 0; font-size: 14px; }
+.block-box { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.block-box span { flex-basis: 100%; }
 .drone-stage.small { padding: 4px; }
 @media (max-width: 600px) { .motor-test { grid-template-columns: 1fr; } }
 .motor-list { display: grid; gap: 6px; }
@@ -158,6 +164,8 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
 .kpi span { display: block; font-size: 12px; color: var(--muted); }
 .kpi strong { font-size: 18px; font-variant-numeric: tabular-nums; }
 .kpi.good strong { color: var(--good); }
+.kpi strong small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.table tr.hover-row td { color: var(--accent); font-weight: 600; }
 .kpi.bad strong { color: var(--bad); }
 .bar-row { margin: 10px 0; }
 .bar-label { display: flex; justify-content: space-between; font-size: 14px; }
@@ -390,3 +398,4 @@ strong.good { color: var(--good); }
 .progress { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--good); transition: width .3s; }
 .cost-grid { align-items: start; }
+.field small b.bad, b.bad { color: var(--bad); }

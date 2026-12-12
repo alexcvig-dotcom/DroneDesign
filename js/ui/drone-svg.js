@@ -12,18 +12,23 @@ export function motorPositions(model, radius) {
   });
 }
 
-function arcArrow(x, y, r, dir, cls) {
-  // 3/4 圓弧加箭頭，表示俯視轉向
+/**
+ * 俯視轉向箭頭：3/4 圓弧，箭頭固定停在馬達正上方，CW 箭頭朝右、CCW 箭頭朝左，
+ * 一眼就能分辨。方向只讀 dir（來自 motorLayout，文字標籤也讀同一份資料）。
+ */
+export function arcArrow(x, y, r, dir, cls) {
   const cw = dir === 'CW';
-  const a0 = -Math.PI / 2, a1 = a0 + (cw ? 1 : -1) * Math.PI * 1.5;
+  const a1 = -Math.PI / 2; // 終點：正上方
+  const a0 = a1 - (cw ? 1 : -1) * Math.PI * 1.5; // 起點：CW 從右側、CCW 從左側開始
   const p0 = [x + r * Math.cos(a0), y + r * Math.sin(a0)];
   const p1 = [x + r * Math.cos(a1), y + r * Math.sin(a1)];
-  const tang = cw ? a1 + Math.PI / 2 : a1 - Math.PI / 2;
-  const hx = p1[0] + 5 * Math.cos(tang), hy = p1[1] + 5 * Math.sin(tang);
-  const l = [p1[0] + 5 * Math.cos(tang + 2.5), p1[1] + 5 * Math.sin(tang + 2.5)];
-  const rr = [p1[0] + 5 * Math.cos(tang - 2.5), p1[1] + 5 * Math.sin(tang - 2.5)];
-  return `<path class="${cls}" d="M${p0[0].toFixed(1)},${p0[1].toFixed(1)} A${r},${r} 0 1 ${cw ? 1 : 0} ${p1[0].toFixed(1)},${p1[1].toFixed(1)}" fill="none"/>
-    <path class="${cls} head" d="M${l[0].toFixed(1)},${l[1].toFixed(1)} L${hx.toFixed(1)},${hy.toFixed(1)} L${rr[0].toFixed(1)},${rr[1].toFixed(1)}" fill="none"/>`;
+  const tang = cw ? a1 + Math.PI / 2 : a1 - Math.PI / 2; // 沿轉向的切線方向
+  const hx = p1[0] + 7 * Math.cos(tang), hy = p1[1] + 7 * Math.sin(tang);
+  const l = [p1[0] + 7 * Math.cos(tang + 2.6), p1[1] + 7 * Math.sin(tang + 2.6)];
+  const rr = [p1[0] + 7 * Math.cos(tang - 2.6), p1[1] + 7 * Math.sin(tang - 2.6)];
+  return `<path class="${cls}" data-dir="${cw ? 'CW' : 'CCW'}" d="M${p0[0].toFixed(1)},${p0[1].toFixed(1)} A${r},${r} 0 1 ${cw ? 1 : 0} ${p1[0].toFixed(1)},${p1[1].toFixed(1)}" fill="none"/>
+    <path class="${cls} head" d="M${l[0].toFixed(1)},${l[1].toFixed(1)} L${hx.toFixed(1)},${hy.toFixed(1)} L${rr[0].toFixed(1)},${rr[1].toFixed(1)}" fill="none"/>
+    <text class="dirlabel ${cls}" x="${x.toFixed(1)}" y="${(y + r + 13).toFixed(1)}">${cw ? 'CW' : 'CCW'}</text>`;
 }
 
 /**
