@@ -2,6 +2,7 @@
 
 import { motorLayout } from '../data/models.js';
 import { getTextures, SUN, FOG } from './textures.js';
+import { soccerArena } from './arena.js';
 
 const NEAR = 0.1;
 
@@ -59,6 +60,16 @@ export function buildScene(model) {
   const objs = [];
   let s = 12345;
   const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  if (model.rules) {
+    const a = soccerArena(model);
+    objs.push({ type: 'arena', x: 0, z: 0, L: a.L, W: a.W, H: a.H }, ...a.rings);
+    for (let i = 0; i < 50; i++) {
+      const x = (r() - 0.5) * 160, z = (r() - 0.5) * 160;
+      if (Math.abs(x) < a.W + 6 && Math.abs(z) < a.L / 2 + 6) continue;
+      objs.push({ type: 'tree', x, z, h: 4 + r() * 8, tone: r() });
+    }
+    return objs;
+  }
   const big = model.wheelbase > 600;
   const spread = big ? 260 : 120;
   for (let i = 0; i < 6; i++) {
@@ -283,8 +294,12 @@ export function drawWorld(ctx, cam, scene, sim, opts = {}) {
   line3(ctx, cam, [-q, 0.02, -r5], [-q, 0.02, r5]); line3(ctx, cam, [q, 0.02, -r5], [q, 0.02, r5]); line3(ctx, cam, [-q, 0.02, 0], [q, 0.02, 0]);
   ctx.stroke();
 
+  // 球場圍網（先畫，當作背景結構）
+  const arena = scene.find((o) => o.type === 'arena');
+  if (arena) drawArena(ctx, cam, arena, lw);
+
   // 物件（由遠到近）
-  const sorted = scene.map((o) => ({ o, d: toCam(cam, [o.x, 1, o.z])[2] })).filter((e) => e.d > NEAR && e.d < 1200).sort((a, b) => b.d - a.d);
+  const sorted = scene.filter((o) => o.type !== 'arena').map((o) => ({ o, d: toCam(cam, [o.x, o.cy ?? 1, o.z])[2] })).filter((e) => e.d > NEAR && e.d < 1200).sort((a, b) => b.d - a.d);
   for (const { o, d } of sorted) {
     const fog = fogAt(d);
     if (o.type === 'tree') {
@@ -295,6 +310,8 @@ export function drawWorld(ctx, cam, scene, sim, opts = {}) {
       line3(ctx, cam, [o.x, 0, o.z], [o.x, o.h, o.z]); ctx.stroke();
       ctx.beginPath(); ctx.strokeStyle = rgb(mix([228, 87, 46], FOG.rgb, fog));
       line3(ctx, cam, [o.x, o.h - 1, o.z], [o.x, o.h, o.z]); ctx.stroke();
+    } else if (o.type === 'ring') {
+      drawRing(ctx, cam, o, d, lw, opts.nextGate === o, !!opts.nextGate);
     } else if (o.type === 'gate') {
       const c = Math.cos(o.yaw), s = Math.sin(o.yaw);
       const p = (dx, dy) => [o.x + dx * c, o.y + dy, o.z - dx * s];
@@ -309,6 +326,50 @@ export function drawWorld(ctx, cam, scene, sim, opts = {}) {
       line3(ctx, cam, a, b); line3(ctx, cam, b, e); line3(ctx, cam, e, dd); line3(ctx, cam, dd, a);
       ctx.stroke(); ctx.shadowBlur = 0;
     }
+  }
+}
+
+function drawArena(ctx, cam, a, lw) {
+  const hx = a.W / 2, hz = a.L / 2, H = a.H;
+  // 場地邊線
+  ctx.beginPath(); ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+  const c = [[-hx, 0.02, -hz], [hx, 0.02, -hz], [hx, 0.02, hz], [-hx, 0.02, hz]];
+  for (let i = 0; i < 4; i++) line3(ctx, cam, c[i], c[(i + 1) % 4]);
+  line3(ctx, cam, [-hx, 0.02, 0], [hx, 0.02, 0]);
+  ctx.stroke();
+  // 圍網：細格線
+  ctx.beginPath(); ctx.strokeStyle = 'rgba(30,35,40,0.28)'; ctx.lineWidth = 1;
+  const step = a.L > 10 ? 1 : 0.5;
+  for (let z = -hz; z <= hz + 1e-6; z += step) for (const x of [-hx, hx]) line3(ctx, cam, [x, 0, z], [x, H, z]);
+  for (let x = -hx; x <= hx + 1e-6; x += step) for (const z of [-hz, hz]) line3(ctx, cam, [x, 0, z], [x, H, z]);
+  for (let y = step; y < H; y += step) for (let i = 0; i < 4; i++) { const p = c[i], q = c[(i + 1) % 4]; line3(ctx, cam, [p[0], y, p[2]], [q[0], y, q[2]]); }
+  for (let x = -hx; x <= hx + 1e-6; x += step) line3(ctx, cam, [x, H, -hz], [x, H, hz]);
+  ctx.stroke();
+  // 立柱與頂框
+  ctx.strokeStyle = 'rgba(40,44,50,0.9)';
+  for (const p of c) {
+    const pp = pt(cam, [p[0], H / 2, p[2]]);
+    ctx.beginPath(); ctx.lineWidth = pp ? lw(0.06, Math.max(0.5, pp.z)) : 2;
+    line3(ctx, cam, [p[0], 0, p[2]], [p[0], H, p[2]]); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) { const p = c[i], q = c[(i + 1) % 4]; line3(ctx, cam, [p[0], H, p[2]], [q[0], H, q[2]]); }
+  ctx.stroke();
+}
+
+function drawRing(ctx, cam, o, d, lw, isNext, racing) {
+  const fog = fogAt(d);
+  const N = 36;
+  const circle = (r) => Array.from({ length: N }, (_, i) => { const a = (i / N) * Math.PI * 2; return [o.x + Math.cos(a) * r, o.cy + Math.sin(a) * r, o.z]; });
+  // 支架
+  ctx.beginPath(); ctx.strokeStyle = rgb(mix([60, 64, 70], FOG.rgb, fog)); ctx.lineWidth = lw(0.06, d);
+  line3(ctx, cam, [o.x, 0, o.z], [o.x, o.cy - o.outer / 2, o.z]); ctx.stroke();
+  ctx.beginPath();
+  const base = isNext ? [60, 255, 120] : racing ? [150, 150, 150] : o.team === 'red' ? [230, 57, 70] : [52, 120, 246];
+  if (poly3(ctx, cam, circle(o.outer / 2)) && poly3(ctx, cam, circle(o.inner / 2).reverse())) {
+    ctx.fillStyle = rgb(mix(base, FOG.rgb, fog * 0.6), 0.95);
+    if (isNext) { ctx.shadowColor = '#3cff78'; ctx.shadowBlur = 14; }
+    ctx.fill('evenodd'); ctx.shadowBlur = 0;
   }
 }
 
@@ -388,6 +449,28 @@ export function drawDrone(ctx, cam, sim) {
     const l = pt(cam, W([sgn * bw, 0.02, -bl]));
     if (l && (blink || sgn > 0 || !sim.armed)) { ctx.beginPath(); ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 8; ctx.arc(l.x, l.y, Math.max(1.5, px(rad * 0.04)), 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
   });
+  // 無人機足球：球形保護籠與外圈 LED
+  if (m.rules) {
+    const RC = m.rules.cageMm / 2000;
+    const c = pt(cam, sim.pos);
+    if (c) {
+      const rr = (cam.f * RC) / c.z;
+      ctx.beginPath(); ctx.strokeStyle = 'rgba(225,232,240,0.7)'; ctx.lineWidth = Math.max(1, rr * 0.03);
+      ctx.arc(c.x, c.y, rr, 0, Math.PI * 2); ctx.stroke();
+      // 經線（隨偏航轉動）與 LED 赤道環
+      for (const k of [0, 1, 2]) {
+        const a0 = sim.yaw + (k * Math.PI) / 3;
+        const merid = Array.from({ length: 24 }, (_, i) => { const t = (i / 24) * Math.PI * 2; return [sim.pos[0] + Math.cos(t) * RC * Math.sin(a0), sim.pos[1] + Math.sin(t) * RC, sim.pos[2] + Math.cos(t) * RC * Math.cos(a0)]; });
+        ctx.beginPath(); ctx.strokeStyle = 'rgba(225,232,240,0.35)'; ctx.lineWidth = Math.max(1, rr * 0.02);
+        if (poly3(ctx, cam, merid)) ctx.stroke();
+      }
+      const ring = Array.from({ length: 40 }, (_, i) => { const t = (i / 40) * Math.PI * 2; return W([Math.cos(t) * RC * 0.97, 0, Math.sin(t) * RC * 0.97]); });
+      ctx.beginPath(); ctx.strokeStyle = 'rgba(255,77,94,0.9)'; ctx.lineWidth = Math.max(1.5, rr * 0.05);
+      ctx.setLineDash([Math.max(1, rr * 0.05), Math.max(2, rr * 0.08)]);
+      if (poly3(ctx, cam, ring)) ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
 }
 
 export function drawOsd(ctx, w, h, sim, fpv, cam) {

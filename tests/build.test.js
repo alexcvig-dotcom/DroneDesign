@@ -7,9 +7,9 @@ const fpv = MODEL_BY_ID.fpv5;
 const sel = defaultSelection(fpv);
 const buildAll = (m) => assemblyOrder(m).reduce((b, id) => install(m, b, id).build, createBuild(m));
 
-test('共有 14 種機型，id 不重複', () => {
-  assert.equal(MODELS.length, 14);
-  assert.equal(new Set(MODELS.map((m) => m.id)).size, 14);
+test('共有 16 種機型，id 不重複', () => {
+  assert.equal(MODELS.length, 16);
+  assert.equal(new Set(MODELS.map((m) => m.id)).size, 16);
 });
 
 for (const m of MODELS) {
@@ -105,4 +105,20 @@ test('VTOL 文案與數據一致：升力馬達垂直起降、後推馬達加機
   assert.ok(v.parts.some((p) => p.id === 'pusher') && v.parts.some((p) => p.id === 'wings'));
   const r = designReport(v, defaultSelection(v));
   assert.ok(r.cruise.minutes > r.flightMin * 2, '巡航時間應明顯長於懸停時間');
+});
+
+test('F9A 足球機：預設設計符合 FAI 規則，超規格時出現警告', async () => {
+  const { designReport, defaultSelection } = await import('../js/build.js');
+  for (const id of ['f9aa', 'f9ab']) {
+    const m = MODEL_BY_ID[id];
+    const r = designReport(m, defaultSelection(m));
+    assert.ok(r.rules.every((c) => c.ok), `${id} 預設應符合規則`);
+    assert.ok(r.auw <= m.rules.maxWeightG);
+  }
+  const b = MODEL_BY_ID.f9ab;
+  const over = designReport(b, { ...defaultSelection(b), battery: 'b4s650', prop: 'p3030' });
+  assert.ok(over.rules.find((c) => c.key === 'cells').ok, '4S 在 F9A-B 上限內');
+  const a = MODEL_BY_ID.f9aa;
+  const fake = { ...a, rules: { ...a.rules, maxWeightG: 500 } };
+  assert.ok(designReport(fake, defaultSelection(a)).warnings.some((w) => w.key === 'rule-weight'));
 });

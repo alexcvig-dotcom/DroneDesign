@@ -76,3 +76,19 @@ test('VTOL 轉換為固定翼後耗電下降並維持高度', () => {
   assert.ok(sim.pos[1] > 10 && !sim.crashed);
   assert.ok(hoverA > 0);
 });
+
+test('F9A 球場：尺寸與球門圈依 FAI 規則，圍網會擋住球形機體', async () => {
+  const { soccerArena, containInArena } = await import('../js/sim/arena.js');
+  const a = soccerArena(MODEL_BY_ID.f9aa);
+  assert.deepEqual([a.L, a.W, a.H], [14, 7, 5]);
+  assert.equal(a.rings.length, 2);
+  assert.equal(a.rings[0].inner, 0.6);
+  assert.equal(a.rings[1].z, 14 / 2 - 1.5);
+  const b = soccerArena(MODEL_BY_ID.f9ab);
+  assert.deepEqual([b.L, b.W, b.H, b.rings[0].inner], [6, 3, 3, 0.4]);
+  const sim = { pos: [5, 6, 0], vel: [3, 2, 0] };
+  assert.equal(containInArena(sim, a, 0.2), true);
+  assert.equal(sim.pos[0], 3.3);
+  assert.ok(sim.vel[0] < 0, '撞側網後反彈');
+  assert.equal(sim.pos[1], 4.8);
+});

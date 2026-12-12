@@ -1,4 +1,4 @@
-// 14 種教學機型。零件的 w 可為數字（克）或 'motor' | 'prop' | 'battery' | 'esc'，
+// 16 種教學機型（含 F9A 無人機足球兩個級別）。零件的 w 可為數字（克）或 'motor' | 'prop' | 'battery' | 'esc'，
 // 表示重量取自設計計算機目前選擇的零件；qty 為 'motors' 時數量等於馬達數。
 
 const part = (id, name, w, deps = [], extra = {}) => ({ id, name, w, deps, ...extra });
@@ -237,6 +237,50 @@ export const MODELS = [
       part('battery', '電池', 'battery', ['board'], { cat: 'battery', electrical: true }),
     ],
     sim: { drag: 1, maxAngle: 25, yawRate: 100, fpvTilt: 0 },
+  },
+  {
+    id: 'f9aa', name: 'F9A-A 無人機足球（40 cm）', short: 'F9A-A 足球', category: '足球', layout: 'quadx', motorCount: 4, wheelbase: 250,
+    firmware: 'betaflight', minTw: 3, avionicsA: 1.4,
+    summary: 'FAI 無人機足球大級別：機體包在直徑 40 cm 的球形保護籠裡，在 14 × 7 m 的球場中衝撞，由「前鋒」穿過 60 cm 球門圈得分。規則上限：1.2 kg、6S、6 吋槳。',
+    rules: { cls: 'F9A-A', cageMm: 400, cageTolMm: 20, maxWeightG: 1200, maxCells: 6, maxPropIn: 6, minLeds: 40, rearLeds: 6, ringInnerCm: 60, ringOuterCm: 100, arena: '14 × 7 m，高 5 m' },
+    esc: { name: '4 合 1 電調 45A', ratingA: 45, w: 15 },
+    options: { battery: ['b4s1500', 'b6s1100', 'b6s1300', 'b6s1800'], motor: ['m2207', 'm2306', 'm2207h'], prop: ['p5040', 'p5143', 'p6035'] },
+    defaults: { battery: 'b6s1300', motor: 'm2207', prop: 'p5143' },
+    parts: [
+      part('frame', '內部碳纖機架', 105, [], { cat: 'frame', tip: '內部機架用減震柱固定在球籠中心，撞擊力才不會直接傳到飛控。' }),
+      part('motors', '馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor', tip: '馬達螺絲上螺絲膠，球賽的撞擊比一般飛行激烈得多。' }),
+      part('esc', '4 合 1 電調', 'esc', ['frame'], { cat: 'esc', electrical: true, tip: '電調與飛控疊層，用減震膠柱固定。' }),
+      part('fc', '飛控 F7', 8, ['esc'], { cat: 'fc', electrical: true, tip: '足球機翻倒是常態，可開啟 Turtle 模式翻正（規則允許）。' }),
+      part('rx', 'ELRS 2.4GHz 接收機', 1.5, ['fc'], { cat: 'rx', electrical: true, tip: '規則要求 2.4 GHz 展頻遙控並設定失控保護：失控時馬達必須停轉。' }),
+      part('leds', '外圈 LED 燈條（≥ 40 顆）', 28, ['fc'], { cat: 'led', electrical: true, tip: '燈條沿球籠外圈一周，顯示隊伍顏色（紅／藍）；前鋒用對方隊伍的顏色。' }),
+      part('rearled', '後方 LED（≥ 6 顆）', 6, ['fc'], { cat: 'led', electrical: true, tip: '後方燈讓裁判與隊友分辨機頭方向。' }),
+      part('props', '螺旋槳', 'prop', ['motors'], { qty: 'motors', cat: 'prop', tip: '規則禁止金屬槳，上限 6 吋。' }),
+      part('cage', '球形保護籠（40 cm）', 360, ['frame', 'motors'], { cat: 'cage', tip: '塑膠或複合材料，不可用金屬；每個開口面積 ≤ 150 cm²，整顆球要能放進 42 cm 的圓。' }),
+      part('battery', '電池', 'battery', ['esc', 'frame'], { cat: 'battery', electrical: true, tip: '電池從球籠開口放入，用魔鬼氈加束帶雙重固定。' }),
+    ],
+    sim: { drag: 0.9, maxAngle: 40, yawRate: 200, fpvTilt: 0, soccer: true },
+  },
+  {
+    id: 'f9ab', name: 'F9A-B 無人機足球（20 cm）', short: 'F9A-B 足球', category: '足球', layout: 'quadx', motorCount: 4, wheelbase: 125,
+    firmware: 'betaflight', minTw: 2.5, avionicsA: 0.6,
+    summary: 'FAI 無人機足球小級別：直徑 20 cm 球籠，在 6 × 3 m 球場比賽，球門圈內徑 40 cm，常見於校園與室內。規則上限：300 g、4S、3 吋槳。',
+    rules: { cls: 'F9A-B', cageMm: 200, cageTolMm: 20, maxWeightG: 300, maxCells: 4, maxPropIn: 3, minLeds: 16, rearLeds: 6, ringInnerCm: 40, ringOuterCm: 70, arena: '6 × 3 m，高 3 m' },
+    esc: { name: '4 合 1 電調 20A', ratingA: 20, w: 5 },
+    options: { battery: ['b2s450', 'b3s450', 'b3s650', 'b4s650'], motor: ['m1204', 'm1404', 'm1504'], prop: ['p2520', 'p3018', 'p3030'] },
+    defaults: { battery: 'b3s450', motor: 'm1404', prop: 'p3018' },
+    parts: [
+      part('frame', '內部機架', 16, [], { cat: 'frame', tip: '小級別機架多為一體成型塑膠，重量越輕撞擊越不容易壞。' }),
+      part('motors', '馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor', tip: '1404 是 20 cm 級最常見的無刷馬達尺寸。' }),
+      part('esc', '4 合 1 電調', 'esc', ['frame'], { cat: 'esc', electrical: true, tip: '20 A 電調足夠 3 吋槳使用。' }),
+      part('fc', '飛控 F4', 4, ['esc'], { cat: 'fc', electrical: true, tip: '設定失控保護為停止馬達（規則要求）。' }),
+      part('rx', 'ELRS 2.4GHz 接收機', 0.6, ['fc'], { cat: 'rx', electrical: true, tip: '接收機天線要固定在球籠內，避免被槳打到。' }),
+      part('leds', '外圈 LED 燈條（≥ 16 顆）', 7, ['fc'], { cat: 'led', electrical: true, tip: '燈條顯示隊伍顏色；前鋒用對方隊伍的顏色。' }),
+      part('rearled', '後方 LED（≥ 6 顆）', 2, ['fc'], { cat: 'led', electrical: true, tip: '後方燈讓裁判分辨機頭方向。' }),
+      part('props', '螺旋槳', 'prop', ['motors'], { qty: 'motors', cat: 'prop', tip: '規則上限 3 吋，禁止金屬槳。' }),
+      part('cage', '球形保護籠（20 cm）', 68, ['frame', 'motors'], { cat: 'cage', tip: '整顆球要能放進 22 cm 的圓，開口面積 ≤ 150 cm²。' }),
+      part('battery', '電池', 'battery', ['esc', 'frame'], { cat: 'battery', electrical: true, tip: '比賽一場三局各 3 分鐘，電池容量要撐得住一局。' }),
+    ],
+    sim: { drag: 1.1, maxAngle: 35, yawRate: 180, fpvTilt: 0, soccer: true },
   },
 ];
 

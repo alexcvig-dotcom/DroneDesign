@@ -28,7 +28,7 @@ export function tasksFor(model) {
     if (model.id === 'race5') return [T.angle, T.lap, T.lap20, T.flip];
     if (model.id === 'fpv5') return [T.angle, T.lap, T.flip, T.land];
     if (model.id === 'lr7') return [T.angle, T.far, T.wind, T.land];
-    if (model.category === 'FPV' || model.category === '微型') return [T.angle, T.lap, T.land];
+    if (model.category === 'FPV' || model.category === '微型' || model.category === '足球') return [T.angle, T.lap, T.land];
     return [T.hover, T.wind, T.far, T.land];
   })();
   return [...BASE, ...fly, T.quiz];
@@ -36,6 +36,7 @@ export function tasksFor(model) {
 
 /** 真實世界作業（模擬做完後的延伸）。 */
 export function homework(model) {
+  if (model.rules) return `到 ${model.rules.arena} 的足球場（或用繩子圍出同樣大小的練習區），在模擬器開「競速」依序穿過兩端的球門圈練習得分路線；實機上場前確認失控保護會停止馬達、LED 隊伍顏色正確，並用秤確認整顆球不超過 ${model.rules.maxWeightG} g。`;
   if (model.id === 'race5') return '在空曠場地擺 4 個門，用 Angle 模式飛 5 圈再換 Acro 飛 1 圈，記錄每圈時間，與模擬器的最佳圈速比較，並說明差異來源（風、視訊延遲、搖桿手感）。';
   if (model.firmware === 'betaflight' && model.category !== '微型') return '實機組裝時第一次插電一定要接限流器，拆槳做馬達方向測試。飛完一顆電池後記下實際飛行時間與落地電壓，和設計計算機的估計值比較，差多少？為什麼？';
   if (model.category === '微型') return '在室內用 Angle 模式繞椅子飛 8 字形，記下一顆電池能飛幾分鐘；試著把電池換成較高容量的型號，重新計算推重比並實測差異。';

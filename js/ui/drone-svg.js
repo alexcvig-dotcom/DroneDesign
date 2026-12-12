@@ -86,6 +86,10 @@ export function droneSvg(model, opts = {}) {
     if (exists(id) && id !== 'booms') parts.push(`<g class="part ${st(id)}" data-part="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4"/></g>`);
   }
 
+  // 無人機足球：LED 燈條與後方燈（球籠在最後疊上，才不會擋住內部零件的點擊）
+  if (exists('leds')) parts.push(`<g class="part led ${st('leds')}" data-part="leds"><circle class="ledring" cx="0" cy="0" r="160"/></g>`);
+  if (exists('rearled')) parts.push(`<g class="part led ${st('rearled')}" data-part="rearled"><rect x="-14" y="138" width="28" height="9" rx="3"/></g>`);
+
   // 馬達、槳、轉向
   const mstate = opts.motorState ?? {};
   const motorEls = motors.map((m, i) => {
@@ -102,12 +106,15 @@ export function droneSvg(model, opts = {}) {
   }).join('');
 
   const batt = exists('battery') ? `<g class="part battery ${st('battery')}" data-part="battery"><rect x="-18" y="-34" width="36" height="58" rx="5"/><text x="0" y="0" class="blabel">${opts.sel ? '' : ''}</text></g>` : '';
+  // 球形保護籠：外圈＋經緯線，畫成線框（fill none），點擊外圈即可安裝／拆下
+  const cage = exists('cage') ? `<g class="part cage ${st('cage')}" data-part="cage"><circle cx="0" cy="0" r="168"/>${[0.35, 0.7].map((k) => `<ellipse cx="0" cy="0" rx="${(168 * k).toFixed(0)}" ry="168"/><ellipse cx="0" cy="0" rx="168" ry="${(168 * k).toFixed(0)}"/>`).join('')}<line x1="-168" y1="0" x2="168" y2="0"/><line x1="0" y1="-168" x2="0" y2="168"/></g>` : '';
   const view = model.layout === 'quadplane' ? '-185 -170 370 340' : '-180 -180 360 360';
   return `<svg class="drone-svg" viewBox="${view}" width="${size}" height="${size}" role="img" aria-label="${model.name} 俯視圖">
     <g class="front-mark"><path d="M0,-176 L-8,-162 L8,-162 Z"/><text x="0" y="-150">機頭</text></g>
     ${parts.join('')}
     ${motorEls}
     ${batt}
+    ${cage}
   </svg>`;
 }
 

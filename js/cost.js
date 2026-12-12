@@ -58,6 +58,8 @@ export function unitPrice(model, part, sel) {
     case 'cam': return /一體式/.test(part.name) ? 1200 : 900;
     case 'vtx': return /數位/.test(part.name) ? 6500 : 900;
     case 'ant': return 300;
+    case 'led': return w > 10 ? 450 : 150;
+    case 'cage': return w > 200 ? 2200 : 900;
     case 'gps':
       if (/RTK/.test(part.name)) return 9000;
       if (part.id === 'airspeed') return 1200;

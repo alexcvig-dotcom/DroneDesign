@@ -5,6 +5,19 @@ import { partCardHtml } from './part-card.js';
 
 let log = [];
 let focus = null;
+let view3d = null;
+let mode3d = null; // null = 依偏好；true／false = 使用者切換
+const PREF = 'dronedesign:build3d';
+
+export function destroy() {
+  view3d?.destroy();
+  view3d = null;
+}
+
+function want3d() {
+  if (mode3d != null) return mode3d;
+  try { return localStorage.getItem(PREF) !== '0'; } catch { return true; }
+}
 
 export function render(root, app) {
   log = [];
@@ -13,14 +26,24 @@ export function render(root, app) {
     <div class="grid-2">
       <section class="panel">
         <div class="panel-head">
-          <h3>機體俯視圖</h3>
+          <h3 id="stagetitle">機體模型</h3>
           <div class="btn-row">
             <button class="btn" data-act="next">下一步組裝</button>
             <button class="btn ghost" data-act="prev">下一步拆解</button>
           </div>
         </div>
+        <div class="stage-tools">
+          <div class="seg" role="group" aria-label="顯示方式">
+            <button class="seg-btn" data-act="mode3d" aria-pressed="false">3D</button>
+            <button class="seg-btn" data-act="mode2d" aria-pressed="false">俯視圖</button>
+          </div>
+          <label class="explode" id="explodebox"><span>爆炸圖</span><input type="range" id="explode" min="0" max="100" step="1" value="0" aria-label="爆炸圖展開程度" /></label>
+          <button class="btn small ghost" data-act="explode" id="explodebtn">展開</button>
+          <button class="btn small ghost" data-act="resetview" id="resetview" title="回到預設視角">重設視角</button>
+        </div>
         <div class="drone-stage" id="stage"></div>
-        <p class="hint">點擊圖上的零件或右側清單來安裝／拆下，下方會顯示零件說明。虛線表示尚未安裝。</p>
+        <div class="stage3d" id="stage3d" hidden></div>
+        <p class="hint" id="stagehint"></p>
         <div id="tip"></div>
       </section>
       <section class="panel">
@@ -38,10 +61,39 @@ export function render(root, app) {
     </div>`;
 
   const refresh = () => draw(root, app);
+  const pickPart = (id) => { focus = id; doToggle(app, id, !app.build.installed.includes(id)); refresh(); };
+  const setMode = async (on) => {
+    destroy();
+    if (on) {
+      try {
+        const m = await import('./build3d.js');
+        if (!m.webglAvailable()) throw new Error('no webgl');
+        if (!root.isConnected) return;
+        view3d = m.mountBuild3D(root.querySelector('#stage3d'), { onPick: pickPart });
+      } catch {
+        view3d = null;
+        if (on) app.toast('這個瀏覽器無法顯示 3D，改用俯視圖', 'warn');
+      }
+    }
+    refresh();
+  };
+  const explodeInput = root.querySelector('#explode');
+  explodeInput.addEventListener('input', () => { view3d?.setExplode(explodeInput.value / 100); syncExplode(root); });
   root.addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     const partEl = e.target.closest('[data-part]');
     const { model } = app;
+    if (act === 'mode3d' || act === 'mode2d') {
+      mode3d = act === 'mode3d';
+      try { localStorage.setItem(PREF, mode3d ? '1' : '0'); } catch { /* 私密模式 */ }
+      return setMode(mode3d);
+    }
+    if (act === 'explode') {
+      const k = view3d && view3d.explode > 0.5 ? 0 : 1;
+      view3d?.setExplode(k); explodeInput.value = k * 100; syncExplode(root);
+      return;
+    }
+    if (act === 'resetview') return view3d?.resetView();
     if (act === 'gochecks') return app.goto('checks');
     if (act === 'next') {
       const id = nextInstallable(model, app.build);
@@ -71,7 +123,12 @@ export function render(root, app) {
     } else return;
     refresh();
   });
-  refresh();
+  if (want3d()) setMode(true); else refresh();
+}
+
+function syncExplode(root) {
+  const on = view3d && view3d.explode > 0.5;
+  root.querySelector('#explodebtn').textContent = on ? '收合' : '展開';
 }
 
 function addLog(text, kind = '') {
@@ -108,7 +165,21 @@ function doToggle(app, id, wantInstall) {
 
 function draw(root, app) {
   const { model, build, sel } = app;
-  root.querySelector('#stage').innerHTML = droneSvg(model, { installed: build.installed, sel, size: 420, highlight: focus });
+  const is3d = !!view3d;
+  root.querySelector('#stage').hidden = is3d;
+  root.querySelector('#stage3d').hidden = !is3d;
+  root.querySelector('[data-act="mode3d"]').setAttribute('aria-pressed', String(is3d));
+  root.querySelector('[data-act="mode2d"]').setAttribute('aria-pressed', String(!is3d));
+  for (const id of ['explodebox', 'explodebtn', 'resetview']) root.querySelector(`#${id}`).hidden = !is3d;
+  root.querySelector('#stagehint').textContent = is3d
+    ? '拖曳旋轉、滾輪或雙指縮放；點選零件或右側清單來安裝／拆下。半透明表示尚未安裝。拉動「爆炸圖」可把零件展開，看清楚每一層怎麼疊。'
+    : '點擊圖上的零件或右側清單來安裝／拆下，下方會顯示零件說明。虛線表示尚未安裝。';
+  if (is3d) {
+    view3d.setModel(model, sel);
+    view3d.setState(build.installed, focus);
+  } else {
+    root.querySelector('#stage').innerHTML = droneSvg(model, { installed: build.installed, sel, size: 420, highlight: focus });
+  }
   const order = assemblyOrder(model);
   root.querySelector('#parts').innerHTML = order.map((id) => {
     const p = model.parts.find((x) => x.id === id);

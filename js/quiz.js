@@ -59,6 +59,15 @@ export function buildQuiz(model, report, { seed = 1, count = 8 } = {}) {
     qs.push({ q: '固定翼模式下空速低於失速速度會發生什麼？', options: ['機翼升力不足，需要升力馬達輔助（Q_ASSIST）', '飛得更省電', '自動加速', '沒有影響'], answer: 0,
       explain: `此機失速約 ${model.vtol.stallSpeed} m/s，ArduPilot 的 Q_ASSIST_SPEED 會在空速過低時啟動升力馬達避免失速。` });
   }
+  if (model.rules) {
+    const R = model.rules;
+    qs.push({ q: `${R.cls} 比賽中，哪一架穿過對方球門圈才算得分？`, options: ['只有前鋒（Striker）', '任何一架', '守門員', '隊長'], answer: 0,
+      explain: '每隊 3–5 架，只有一架前鋒能得分；前鋒的 LED 用對方隊伍的顏色，裁判一眼就能分辨。' });
+    qs.push({ q: `${R.cls} 的機體（含球籠與電池）重量上限是？`, options: uniq([`${R.maxWeightG} g`, `${R.maxWeightG * 2} g`, `${Math.round(R.maxWeightG / 2)} g`, `${R.maxWeightG + 500} g`]), answer: 0,
+      explain: `FAI 規則：${R.cls} 上限 ${R.maxWeightG} g、${R.maxCells}S、槳徑 ${R.maxPropIn} 吋；目前設計 ${formatMass(report.auw)}。` });
+    qs.push({ q: '無人機足球規則要求失控保護（failsafe）啟動時要怎麼做？', options: ['馬達停轉', '自動返航', '原地懸停', '自動降落到起點'], answer: 0,
+      explain: '規則禁止預先編程的動作與自動位置修正，失控保護必須讓馬達停止；球籠會保護機體落地。' });
+  }
   if (model.layout === 'x8coax') qs.push({ q: 'X8 同軸配置的優點是？', options: ['單顆馬達失效仍可控制', '效率比一般八軸高', '比較便宜', '不需要飛控'], answer: 0, explain: '同軸配置有冗餘，但下層槳在上層的下洗氣流中，效率約損失 10–15%。' });
   if (model.layout === 'hex6x') qs.push({ q: '六軸比四軸多了什麼好處？', options: ['馬達失效時仍有機會安全降落且載重更大', '一定比較快', '電池可以更小', '不需要 GPS'], answer: 0, explain: '六軸提供較大的總推力與一定程度的動力冗餘，適合重載作業。' });
   if (design.motor.brushed) qs.push({ q: '有刷空心杯馬達是由什麼驅動的？', options: ['MOSFET 開關（PWM）', '三相無刷電調', '伺服機訊號', '直接接電池'], answer: 0, explain: '有刷馬達只需要 MOSFET 以 PWM 控制電壓，因此不需要三相電調。' });

@@ -85,6 +85,7 @@ function draw(root, app) {
     ${bar('電池放電（C 值）', r.full.batteryA, r.battMaxA, 'A', `${b.mAh}mAh × ${b.C}C = ${r.battMaxA.toFixed(0)} A 可持續輸出。`, `${b.mAh}mAh × ${b.C}C 只能提供 ${r.battMaxA.toFixed(0)} A，電池會過熱與嚴重壓降。`)}
     ${floorBar('滿油門每芯電壓', r.checks.vcell.value, r.checks.vcell.limit, chem.full, 'V', `每芯 ${r.checks.vcell.value.toFixed(2)} V，高於 ${r.checks.vcell.limit.toFixed(1)} V 安全門檻。`, `⚠ 每芯只剩 ${r.checks.vcell.value.toFixed(2)} V，低於 ${r.checks.vcell.limit.toFixed(1)} V 安全門檻，電池會過度放電！`)}
     ${bar('馬達電流（單顆）', r.full.motorA, design.motor.maxA, 'A', '在馬達額定內。', '超過馬達最大電流，會過熱。')}
+    ${r.rules ? `<div class="rules"><h4>${model.rules.cls} 比賽規則檢查（FAI CIAM F9 2026）</h4><table class="table"><tbody>${r.rules.map((c) => `<tr class="${c.ok ? '' : 'bad'}"><td>${c.ok ? '✓' : '✗'} ${c.label}</td><td>${c.value}</td><td class="muted">上限 ${c.limit}</td></tr>`).join('')}</tbody></table><p class="hint">球場 ${model.rules.arena}；球門圈內徑 ${model.rules.ringInnerCm} cm、外徑 ${model.rules.ringOuterCm} cm。每隊 3–5 架，只有前鋒穿過對方球門圈才算得分；一場三局、每局 3 分鐘，先贏兩局者勝。</p></div>` : ''}
     ${r.warnings.length ? `<ul class="warnings">${r.warnings.map((w) => `<li>${w.text}</li>`).join('')}</ul>` : ''}
     ${r.cruise ? `<p class="hint">VTOL 的懸停時間只代表升力馬達持續懸停；實際任務多半是起降各約 1 分鐘懸停，其餘時間以固定翼巡航（${model.vtol.cruiseSpeed} m/s，升阻比約 ${model.vtol.liftToDrag}）。</p>` : ''}`;
 

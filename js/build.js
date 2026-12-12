@@ -192,6 +192,21 @@ export function propFit(model, prop) {
   return { ok: prop.d <= maxIn + 1e-9, maxIn, spacingMm: spacingMm ?? 0, value: prop.d };
 }
 
+/**
+ * FAI F9A 無人機足球技術規則（CIAM F9 2026 版 B.1）：重量、電池串數、槳徑、球籠直徑、LED 數量。
+ * 回傳每一項 { key, label, value, limit, ok }。
+ */
+export function ruleChecks(model, design, auw) {
+  const r = model.rules;
+  return [
+    { key: 'weight', label: '起飛重量（含球籠與電池）', value: `${Math.round(auw)} g`, limit: `${r.maxWeightG} g`, ok: auw <= r.maxWeightG },
+    { key: 'cells', label: '電池串數', value: `${design.battery.cells}S`, limit: `${r.maxCells}S（每芯 ≤ 4.25 V）`, ok: design.battery.cells <= r.maxCells },
+    { key: 'prop', label: '螺旋槳直徑', value: `${design.prop.d} 吋`, limit: `${r.maxPropIn} 吋，禁止金屬槳`, ok: design.prop.d <= r.maxPropIn + 1e-9 },
+    { key: 'cage', label: '球籠直徑', value: `${r.cageMm / 10} cm`, limit: `${(r.cageMm + r.cageTolMm) / 10} cm（塑膠或複合材料）`, ok: true },
+    { key: 'leds', label: '外圈 LED', value: `${r.minLeds} 顆`, limit: `至少 ${r.minLeds} 顆，另有後方 ≥ ${r.rearLeds} 顆`, ok: true },
+  ];
+}
+
 /** 設計計算機：以完整起飛重量分析。 */
 export function designReport(model, sel) {
   const design = designFor(model, sel);
@@ -202,6 +217,10 @@ export function designReport(model, sel) {
   const fit = propFit(model, design.prop);
   report.checks.prop = fit;
   if (!fit.ok) report.warnings.unshift({ key: 'prop', text: `⚠ 不相容：${design.prop.name} 直徑 ${(design.prop.d * 25.4).toFixed(0)} mm 超過此機架可用上限約 ${(fit.maxIn * 25.4).toFixed(0)} mm（${fit.maxIn.toFixed(1)} 吋）。軸距 ${model.wheelbase} mm 的相鄰馬達只相距 ${fit.spacingMm.toFixed(0)} mm，槳會互相打到或打到機架。` });
+  if (model.rules) {
+    report.rules = ruleChecks(model, design, auw);
+    for (const c of report.rules.filter((x) => !x.ok)) report.warnings.unshift({ key: `rule-${c.key}`, text: `⚠ 違反 ${model.rules.cls} 規則：${c.label} ${c.value}，上限 ${c.limit}。` });
+  }
   if (model.vtol) report.cruise = cruiseEstimate(design, auw, { speed: model.vtol.cruiseSpeed, liftToDrag: model.vtol.liftToDrag });
   return { design, auw, ...report };
 }
