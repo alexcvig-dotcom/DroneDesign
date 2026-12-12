@@ -1,4 +1,5 @@
 import { tasksFor, homework, progress } from '../practice.js';
+import { resourcesFor } from '../data/resources.js';
 
 const WHERE = { build: '組裝／拆解', checks: '通電檢查', cli: '韌體 CLI', sim: '模擬飛行', quiz: '測驗' };
 
@@ -22,6 +23,8 @@ export function render(root, app) {
         <div class="panel-head"><h3>實作作業</h3></div>
         <p>${homework(model)}</p>
         <p class="muted">模擬做完之後，到真實場地重做一次，把實測數據和計算機、模擬器的估計值放在一起比較。</p>
+        <h4 class="res-h">延伸資源（官方文件，另開新分頁）</h4>
+        <ul class="resources">${resourcesFor(model).map((r) => `<li><span class="tag">${r.kind}</span><a href="${r.url}" target="_blank" rel="noopener noreferrer">${r.title} ↗</a></li>`).join('')}</ul>
       </section>
     </div>`;
   };

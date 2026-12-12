@@ -117,3 +117,53 @@ test('P1-7 param set 範圍檢查：容量偏離警告、超出範圍拒絕、�
   res = runCommand(f, { params: generateParams(f, rf.design, rf), dirty: false }, 'set motor_output_limit = 150');
   assert.match(res.output.join('\n'), /ERROR/);
 });
+
+test('P2 機型搜尋：名稱、韌體、分類關鍵字都能找到，所有機型都可被自己的名稱搜到', async () => {
+  const { matchesSearch } = await import('../js/search.js');
+  const names = (q) => MODELS.filter((m) => matchesSearch(m, q)).map((m) => m.id);
+  assert.ok(names('5 吋').includes('fpv5'));
+  assert.ok(names('5"').includes('fpv5'));
+  assert.ok(names('ardupilot').includes('trainer'));
+  assert.ok(names('農業').includes('agri'));
+  assert.equal(names('不存在的機型xyz').length, 0);
+  for (const m of MODELS) assert.ok(matchesSearch(m, m.name), m.id);
+  assert.equal(names('').length, MODELS.length);
+});
+
+test('P2 計算機自訂參數：酬載加重量、KV 與 C 數覆寫並影響結果', async () => {
+  const { cleanCustom, resolveSelection } = await import('../js/build.js');
+  const m = MODEL_BY_ID.trainer;
+  const base = defaultSelection(m);
+  const r0 = designReport(m, base);
+  const r1 = designReport(m, { ...base, payload: 200 });
+  assert.equal(Math.round(r1.auw - r0.auw), 200);
+  assert.ok(r1.flightMin < r0.flightMin);
+  const hiKv = designReport(m, { ...base, kv: 1100 });
+  assert.ok(hiKv.full.batteryA > r0.full.batteryA);
+  assert.equal(resolveSelection({ ...base, c: 10 }).battery.C, 10);
+  const lowC = designReport(m, { ...base, c: 10 });
+  assert.ok(lowC.warnings.some((w) => w.key === 'battC'));
+  assert.equal(cleanCustom('kv', ''), null);
+  assert.equal(cleanCustom('payload', ''), 0);
+  assert.equal(cleanCustom('c', '999'), 200);
+  // 每台機型（含固定翼、直升機、足球機）加酬載都能算
+  for (const model of MODELS) assert.ok(Number.isFinite(designReport(model, { ...defaultSelection(model), payload: 50 }).auw), model.id);
+});
+
+test('P2 匯出 CSV：有 BOM、欄位含逗號與引號會正確跳脫', async () => {
+  const { toCsv } = await import('../js/ui/export.js');
+  const csv = toCsv([['a', 'b,c'], ['他說"好"', 1]]);
+  assert.ok(csv.startsWith('﻿'));
+  assert.equal(csv.slice(1), 'a,"b,c"\r\n"他說""好""",1');
+});
+
+test('P2 延伸資源：每台機型都有官方連結，ArduPilot 機型含 MAVLink、足球機含 F9 規則', async () => {
+  const { resourcesFor } = await import('../js/data/resources.js');
+  for (const m of MODELS) {
+    const r = resourcesFor(m);
+    assert.ok(r.length >= 2, m.id);
+    r.forEach((x) => assert.match(x.url, /^https:\/\//));
+    if (m.firmware === 'ardupilot') assert.ok(r.some((x) => x.url.includes('mavlink.io')), m.id);
+    if (m.rules) assert.ok(r.some((x) => x.kind === '比賽規則'), m.id);
+  }
+});
