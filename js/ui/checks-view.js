@@ -8,6 +8,7 @@ import { printHtml, esc } from './export.js';
 
 let mt = null; // 馬達測試的暫存狀態
 let level = null; // 加速度計校正：機體目前的傾斜（度）
+let cg = { pct: 38, msg: '', bad: false }; // 固定翼重心（% 翼弦，自主翼前緣量起）
 let timers = [];
 
 export function destroy() { timers.forEach(clearTimeout); timers = []; }
@@ -17,6 +18,7 @@ export function render(root, app) {
   const { model } = app;
   const reversed = new Set(wiredReversed(model));
   level = { pitch: 3 + Math.random() * 5, roll: -(2 + Math.random() * 5), msg: '', bad: false };
+  cg = { pct: app.build.checks.cg ? 28 : 38, msg: '', bad: false };
   mt = { motors: motorLayout(model).map((m, i) => ({ ...m, reversed: reversed.has(i), fixed: false, verified: false, spinning: false, asked: false })), msg: '' };
   root.innerHTML = `
     <div class="grid-2">
@@ -27,6 +29,7 @@ export function render(root, app) {
       <section class="panel" id="power"></section>
       <section class="panel" id="acc"></section>
     </div>
+    ${app.model.wing ? '<section class="panel" id="cg"></section>' : ''}
     <section class="panel" id="preflight"></section>`;
   root.addEventListener('click', (e) => onClick(e, root, app));
   draw(root, app);
@@ -88,6 +91,26 @@ function onClick(e, root, app) {
     app.log(`ACC 校正完成（偏移 pitch ${level.pitch.toFixed(2)}°, roll ${level.roll.toFixed(2)}°）`, 'good');
     app.task('acc');
     app.toast('加速度計校正完成', 'good');
+    return draw(root, app);
+  }
+  if (act === 'cg-fwd' || act === 'cg-back') {
+    cg.pct = Math.max(15, Math.min(45, cg.pct + (act === 'cg-fwd' ? -3 : 3)));
+    cg.msg = ''; return draw(root, app);
+  }
+  if (act === 'cg-ok') {
+    const ok = cgInRange(cg.pct);
+    if (!app.build.installed.includes('battery')) return app.toast('先裝上電池再量重心（電池是最重、最常移動的零件）', 'bad');
+    if (!ok) {
+      cg.bad = true;
+      cg.msg = cg.pct > 30 ? `重心在 ${cg.pct}% 翼弦，太後面：機頭會一直想抬、失速後很難救回。把電池往前移。` : `重心在 ${cg.pct}% 翼弦，太前面：要一直拉桿才能平飛，降落時拉不起來。把電池往後移一點。`;
+      app.log(`重心檢查未通過：${cg.pct}% 翼弦`, 'bad');
+      return draw(root, app);
+    }
+    app.setBuild({ ...app.build, checks: { ...app.build.checks, cg: true } });
+    cg.bad = false; cg.msg = `重心 ${cg.pct}% 翼弦，在 25–30% 範圍內；舵面方向確認：拉桿升降舵上揚、右壓桿右副翼上揚。`;
+    app.log(`重心與舵面檢查完成（${cg.pct}% 翼弦）`, 'good');
+    app.task('cg');
+    app.toast('重心與舵面檢查完成', 'good');
     return draw(root, app);
   }
   if (act === 'gotobuild') return app.goto('build');
@@ -189,22 +212,44 @@ function draw(root, app) {
     ['冒煙測試通過', build.checks.smoke],
     ['馬達方向測試通過', build.checks.motors],
     ['加速度計已校正', build.checks.acc],
+    ...(model.wing ? [['重心在主翼前緣後 25–30% 翼弦、舵面方向正確', !!build.checks.cg]] : []),
     ['螺旋槳已安裝且方向正確', build.installed.includes('props')],
     ...(ready.gates
-    ? [['規則合格（FAI F9A-B）', ready.gates.rules.ok], ['電系安全（無過載、電壓足夠）', ready.gates.power.ok]]
-    : [['設計計算無過載警告', app.report.warnings.filter((w) => w.key !== 'hover' || !app.report.hover).length === 0]]),
+    ? [[model.rules ? `規則合格（FAI ${model.rules.cls}）` : '零件相容（槳徑、機架）', ready.gates.rules.ok], ['電系安全（無過載、電壓額定相符、配電足夠）', ready.gates.power.ok]]
+    : [['設計計算無過載警告', app.report.warnings.filter((w) => !w.advisory).length === 0]]),
   ];
   root.querySelector('#preflight').innerHTML = `
     <div class="panel-head"><h3>4. 起飛前檢查</h3>${badge(ready.fly.ok)}</div>
     <ul class="checklist">${items.map(([t, ok]) => `<li class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${t}</li>`).join('')}</ul>
     ${ready.gates
-    ? (!ready.gates.rules.ok || !ready.gates.power.ok ? `<p class="warn-box">${[ready.gates.rules, ready.gates.power].filter((g) => !g.ok).map((g) => g.reason).join('<br>')}<br>回設計計算機換零件後再試。</p>` : app.report.warnings.length ? `<p class="hint">設計計算機有 ${app.report.warnings.length} 項建議（不影響上場）。</p>` : '')
+    ? (!ready.gates.rules.ok || !ready.gates.power.ok ? `<p class="warn-box">${[ready.gates.rules, ready.gates.power].filter((g) => !g.ok).map((g) => g.reason).join('<br>')}<br>回設計計算機換零件後再試。</p>` : app.report.warnings.length ? `<p class="hint">設計計算機有 ${app.report.warnings.length} 項提醒（不影響${model.rules ? '上場' : '起飛'}）。</p>` : '')
     : app.report.warnings.length ? `<p class="warn-box">設計計算機有 ${app.report.warnings.length} 項警告，仍可試飛，但實機可能過熱或損壞。</p>` : ''}
     <div class="btn-row"><button class="btn" data-act="gotosim" ${ready.fly.ok ? '' : 'disabled'}>前往模擬飛行</button>${ready.fly.ok ? '' : `<span class="muted">${ready.fly.reason}</span>`}</div>
     <div class="btn-row export-row"><button class="btn small ghost" data-act="print-check">🖨 列印紙本檢查表（實機用）</button></div>`;
 }
 
+/** 固定翼重心的合理範圍：主翼前緣後方 25–30% 翼弦（教練機）。 */
+export function cgInRange(pct) { return pct >= 25 && pct <= 30; }
+
+function drawCg(root, app) {
+  const el = root.querySelector('#cg');
+  if (!el) return;
+  const ok = cgInRange(cg.pct);
+  el.innerHTML = `
+    <div class="panel-head"><h3>重心與舵面檢查（固定翼）</h3>${badge(!!app.build.checks.cg)}</div>
+    <p>固定翼起飛前一定要量重心（CG）：用手指頂在主翼下方，機體要剛好水平或機頭稍微朝下。這台的合理範圍是<strong>主翼前緣後方 25–30% 翼弦</strong>，靠前後移動電池調整。最後確認舵面方向：拉桿升降舵上揚、右壓桿右副翼上揚、右打方向舵往右。</p>
+    <div class="cg-bar" role="img" aria-label="重心位置 ${cg.pct}% 翼弦"><span class="cg-ok" style="left:25%;width:5%"></span><span class="cg-dot ${ok ? 'ok' : 'bad'}" style="left:${cg.pct}%"></span></div>
+    <div class="meter-row"><div class="meter"><span>重心位置</span><strong class="${ok ? 'good' : 'bad'}">${cg.pct}% 翼弦</strong></div></div>
+    <div class="btn-row">
+      <button class="btn ghost" data-act="cg-fwd">電池往前移</button>
+      <button class="btn ghost" data-act="cg-back">電池往後移</button>
+      <button class="btn" data-act="cg-ok">確認重心與舵面</button>
+    </div>
+    ${cg.msg ? `<p class="msg ${cg.bad ? 'bad' : ''}">${cg.msg}</p>` : ''}`;
+}
+
 function drawPowerAcc(root, app) {
+  drawCg(root, app);
   const { build, ready } = app;
   root.querySelector('#power').innerHTML = `
     <div class="panel-head"><h3>電池</h3><span class="badge ${app.power ? 'warn' : ''}">${app.power ? '已插上' : '已拔下'}</span></div>

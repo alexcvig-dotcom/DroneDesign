@@ -2,7 +2,7 @@
 // 因此拆解後重量、推重比、飛行時間會立刻更新。
 
 import { MOTORS, PROPS, BATTERIES } from './data/catalog.js';
-import { analyze, operatingPoint, hoverPoint, cruiseEstimate } from './physics.js';
+import { analyze, operatingPoint, hoverPoint, cruiseEstimate, practicalFactor } from './physics.js';
 
 export function defaultSelection(model) {
   return { ...model.defaults };
@@ -62,7 +62,7 @@ export function fullWeight(model, sel) {
 
 export function designFor(model, sel) {
   const r = resolveSelection(sel);
-  return { ...r, motorCount: model.motorCount, esc: model.esc, avionicsA: model.avionicsA, minTw: model.minTw, thrustEff: model.thrustEff ?? 1 };
+  return { ...r, motorCount: model.motorCount, esc: model.esc, avionicsA: model.avionicsA, minTw: model.minTw, maxTw: model.soccerStrict ? null : model.maxTw, thrustEff: model.thrustEff ?? 1 };
 }
 
 const partById = (model, id) => model.parts.find((p) => p.id === id);
@@ -102,6 +102,8 @@ export function remove(model, build, partId) {
   }
   // 換飛控後要重新校正加速度計
   if (p.cat === 'fc' && 'acc' in checks) checks.acc = false;
+  // 固定翼：拆下電池或舵機後，重心與舵面要重新檢查
+  if (model.wing && (p.cat === 'battery' || p.id === 'servos')) checks.cg = false;
   return { build: { ...build, installed: build.installed.filter((id) => id !== partId), checks } };
 }
 
@@ -177,9 +179,10 @@ export function readiness(model, build, report = null) {
   else if (!build.checks.motors) fly = { ok: false, reason: '尚未通過馬達方向測試。' };
   else if (!build.checks.acc) fly = { ok: false, reason: '尚未校正加速度計（自穩與定高需要知道「水平」在哪裡）。' };
   else fly = { ok: true };
+  if (fly.ok && model.wing && !build.checks.cg) fly = { ok: false, reason: '尚未做重心與舵面檢查（固定翼重心不對會一起飛就失控）。' };
   const res = { smoke, motors, acc, fly };
-  if (model.soccerStrict && report) {
-    // F9A-B：組裝完成、規則合格、電系安全三個狀態都通過才可以飛
+  if (report) {
+    // 所有機型：組裝完成、規則／相容合格、電系安全三個狀態都通過才可以飛
     const g = flightGates(model, build, report, fly);
     res.gates = g;
     if (fly.ok && !g.rules.ok) res.fly = { ok: false, reason: g.rules.reason };
@@ -188,13 +191,22 @@ export function readiness(model, build, report = null) {
   return res;
 }
 
-/** F9A-B 的三狀態：組裝完成（含檢查）、規則合格、電系安全。 */
+/**
+ * 三狀態：組裝完成（含檢查）、規則／零件相容合格、電系安全。
+ * 足球機型看 FAI 規則；其他機型看零件相容（槳徑與機架）。提醒（advisory）不擋飛行。
+ */
 export function flightGates(model, build, report, fly = readiness(model, build).fly) {
   const ruleFails = (report.rules ?? []).filter((c) => !c.ok);
   const powerFails = report.warnings.filter((w) => POWER_KEYS.includes(w.key));
+  const propBad = report.checks?.prop && !report.checks.prop.ok;
+  const rulesLabel = model.rules ? '規則合格' : '零件相容';
+  const ruleText = model.rules
+    ? `規則不合格，不能上場：${ruleFails.map((c) => `${c.label} ${c.value}（規則 ${c.limit}）`).join('；')}`
+    : `零件不相容，不能起飛：${report.warnings.find((w) => w.key === 'prop')?.text.replace(/^⚠\s*(不相容：)?/, '') ?? ''}`;
   return {
+    rulesLabel,
     assembled: fly.ok ? { ok: true, reason: '' } : { ok: false, reason: fly.reason },
-    rules: ruleFails.length ? { ok: false, reason: `規則不合格，不能上場：${ruleFails.map((c) => `${c.label} ${c.value}（規則 ${c.limit}）`).join('；')}`, fails: ruleFails } : { ok: true, reason: '' },
+    rules: ruleFails.length || (!model.rules && propBad) ? { ok: false, reason: ruleText, fails: ruleFails } : { ok: true, reason: '' },
     power: powerFails.length ? { ok: false, reason: `電系不安全，不能起飛：${powerFails.map((w) => w.text.replace(/^⚠\s*/, '')).join(' ')}`, fails: powerFails } : { ok: true, reason: '' },
   };
 }
@@ -217,7 +229,8 @@ export function liveStats(model, build, sel) {
     if (model.wing) flightMin = planeCruise(model, design, weightG).minutes; // 固定翼不懸停，看巡航
     else {
       hover = hoverPoint(design, weightG, 0.6);
-      flightMin = hover ? ((design.battery.mAh / 1000) * 0.8 / hover.batteryA) * 60 : null;
+      // 統計列顯示實務估計（理想懸停時間 ÷ 實務係數，見 physics.practicalFactor）
+      flightMin = hover ? ((design.battery.mAh / 1000) * 0.8 / ((hover.batteryA - (design.avionicsA ?? 0.5)) * practicalFactor(design) + (design.avionicsA ?? 0.5))) * 60 : null;
     }
   }
   return { weightG, auwG, thrustG, tw, flightMin, hover, powered, complete: isComplete(model, build), installedCount: build.installed.length, totalParts: model.parts.length };
@@ -240,11 +253,13 @@ export function propFit(model, prop) {
  */
 export function ruleChecks(model, design, auw) {
   const r = model.rules;
-  if (r.cageWallMm != null) return strictRuleChecks(model, design, auw);
+  if (model.soccerStrict) return strictRuleChecks(model, design, auw);
+  const env = r.cageWallMm != null ? propEnvelope(model, design.prop) : null;
   return [
     { key: 'weight', label: '起飛重量（含球籠與電池）', value: `${Math.round(auw)} g`, limit: `≤ ${r.maxWeightG} g`, ok: auw <= r.maxWeightG },
     { key: 'cells', label: '電池串數', value: `${design.battery.cells}S`, limit: `≤ ${r.maxCells}S（每芯 ≤ 4.25 V）`, ok: design.battery.cells <= r.maxCells },
     { key: 'prop', label: '螺旋槳直徑', value: `${design.prop.d} 吋`, limit: `≤ ${r.maxPropIn} 吋，禁止金屬槳`, ok: design.prop.d <= r.maxPropIn + 1e-9 },
+    ...(env ? [{ key: 'envelope', label: '槳尖包絡 < 球籠內徑', value: `${env.envelopeMm.toFixed(1)} mm（軸距 ${model.wheelbase} + 槳 ${(design.prop.d * 25.4).toFixed(1)}）`, limit: `< ${env.innerMm} mm（外徑 ${r.cageMm} − 2 × 籠壁 ${r.cageWallMm}）`, ok: env.ok }] : []),
     { key: 'cage', label: '球籠直徑', value: `${r.cageMm / 10} cm`, limit: `標稱 ${r.cageMm / 10} cm，公差 +${r.cageTolMm / 10} cm：要能放進 ${(r.cageMm + r.cageTolMm) / 10} cm 的圓（塑膠或複合材料）`, ok: true },
     { key: 'leds', label: '外圈 LED', value: `${r.minLeds} 顆`, limit: `≥ ${r.minLeds} 顆（下限），另有後方 ≥ ${r.rearLeds} 顆`, ok: true },
   ];
@@ -290,7 +305,31 @@ function strictRuleChecks(model, design, auw) {
 }
 
 /** 電系安全相關的警告（過載、電壓、推不動），F9A-B 用來判斷能不能飛。 */
-export const POWER_KEYS = ['esc', 'battC', 'motor', 'vcell', 'hover'];
+export const POWER_KEYS = ['esc', 'battC', 'motor', 'vcell', 'hover', 'volt', 'pdb'];
+
+/**
+ * 電壓額定：電池串數必須落在電調、馬達與飛控（含電源模組）的適用範圍內。
+ * 只查電流會漏掉「12S 電池接 6S 電調」這種一通電就燒毀的錯誤。
+ */
+export function voltageChecks(model, design) {
+  const n = design.battery.cells;
+  const items = [
+    { key: 'esc', label: `電調（${model.esc.name}）`, cells: model.esc.cells },
+    { key: 'motor', label: `馬達（${design.motor.name}）`, cells: design.motor.cells },
+    { key: 'fc', label: model.firmware === 'ardupilot' ? '飛控／電源模組' : '飛控供電', cells: model.fcCells ?? model.esc.cells },
+  ].filter((x) => x.cells);
+  return items.map((x) => ({ ...x, ok: n >= x.cells[0] && n <= x.cells[1], range: x.cells[0] === x.cells[1] ? `${x.cells[0]}S` : `${x.cells[0]}–${x.cells[1]}S` }));
+}
+
+/** 讓電池電流不超過持續放電能力的最大輸出比例（%）。 */
+export function battOutputLimit(design, battMaxA) {
+  let lo = 0.05, hi = 1;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (operatingPoint(design, mid, 1).batteryA <= battMaxA) lo = mid; else hi = mid;
+  }
+  return Math.floor(lo * 100);
+}
 
 /** 比賽強度估計：激烈對抗的平均電流約為懸停的 2.5 倍。 */
 export const MATCH_FACTOR = 2.5;
@@ -320,13 +359,27 @@ export function designReport(model, sel) {
   const fit = propFit(model, design.prop);
   report.checks.prop = fit;
   if (!fit.ok) report.warnings.unshift({ key: 'prop', text: `⚠ 不相容：${design.prop.name} 直徑 ${(design.prop.d * 25.4).toFixed(0)} mm 超過此機架可用上限約 ${(fit.maxIn * 25.4).toFixed(0)} mm（${fit.maxIn.toFixed(1)} 吋）。軸距 ${model.wheelbase} mm 的相鄰馬達只相距 ${fit.spacingMm.toFixed(0)} mm，槳會互相打到或打到機架。` });
+  const volts = voltageChecks(model, design);
+  report.volts = volts;
+  const vBad = volts.filter((v) => !v.ok);
+  if (vBad.length) report.warnings.unshift({ key: 'volt', text: `⚠ 電壓不相容：${design.battery.cells}S 電池（滿電 ${(design.battery.cells * 4.2).toFixed(1)} V）超出 ${vBad.map((v) => `${v.label} 適用 ${v.range}`).join('、')}。一通電就可能燒毀，請換相符的電池或零件。` });
+  if (!report.checks.battC.ok) {
+    const lim = battOutputLimit(design, report.battMaxA);
+    report.warnings = report.warnings.map((w) => (w.key === 'battC' ? { ...w, text: `${w.text}${design.battery.chem === 'Li-ion' ? '鋰離子電池適合長時間小電流巡航，' : ''}若要用這顆電池，需把最大輸出限制在約 ${lim}%（Betaflight motor_output_limit／ArduPilot MOT_SPIN_MAX），並重新確認推重比。` } : w));
+  }
+  if (model.pdbRating) {
+    // 配電板：持續額定對懸停（長時間）電流，峰值額定對滿油門（數秒）電流
+    const p = model.pdbRating;
+    const contA = report.hover?.batteryA ?? report.full.batteryA;
+    report.pdb = { ...p, contUse: contA, peakUse: report.full.batteryA, ok: contA <= p.contA && report.full.batteryA <= p.peakA };
+    if (!report.pdb.ok) report.warnings.push({ key: 'pdb', text: `⚠ 配電超載：${p.name}持續 ${p.contA} A／峰值 ${p.peakA} A，但懸停 ${contA.toFixed(0)} A、滿油門 ${report.full.batteryA.toFixed(0)} A。請換更高額定的配電板或降低動力。` });
+  }
   if (model.rules) {
     report.rules = ruleChecks(model, design, auw);
     for (const c of report.rules.filter((x) => !x.ok)) report.warnings.unshift({ key: `rule-${c.key}`, text: `⚠ 違反 ${model.rules.cls} 規則：${c.label} ${c.value}，規則 ${c.limit}。` });
   }
+  if (model.rules?.cageWallMm != null) report.envelope = propEnvelope(model, design.prop);
   if (model.soccerStrict) {
-    const env = propEnvelope(model, design.prop);
-    report.envelope = env;
     // 包絡超過內徑時，上面的規則檢查（envelope 列）已經加了 rule-envelope 警告
     // 推重比太高在 6 × 3 m 室內場地反而難控制（建議用 motor_output_limit 壓低）
     if (report.tw > 7) report.warnings.push({ key: 'twHigh', advisory: true, text: `推重比 ${report.tw.toFixed(2)}:1 偏高：6 × 3 m 球場裡油門很敏感，容易撞網。建議 CLI 設 motor_output_limit 約 ${Math.round((7 / report.tw) * 100)}%，或改用較低 KV／較小電池。` });

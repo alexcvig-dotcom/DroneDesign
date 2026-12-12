@@ -158,12 +158,25 @@ function updateLink(root) {
   root.querySelector('#link-live').innerHTML = liveHtml();
 }
 
+/** 不用 MAVLink 的韌體：說明這台實際用什麼協定（MSP／CRSF／CRTP）。 */
+export function nonMavNotice(model) {
+  const t = {
+    betaflight: ['Betaflight 飛控＋ELRS 接收機', '遙控指令走 <strong>CRSF</strong>（接收機 → 飛控 UART1），回傳電壓、姿態也走 CRSF 遙測顯示在遙控器上；電腦設定走 <strong>MSP</strong>（Betaflight Configurator 經 USB）。Betaflight 雖可輸出簡易 MAVLink 遙測，但沒有地面站任務、參數或航點功能，教學上視為不適用。'],
+    crazyflie: ['Crazyflie 韌體', '用 <strong>CRTP</strong> 協定經 Crazyradio（2.4 GHz）或藍牙通訊，電腦端用 <strong>cfclient</strong> 或 Python <strong>cflib</strong> 讀參數、記錄（log）資料與下指令，不使用 MAVLink 地面站。'],
+    espdrone: ['ESP-Drone 韌體', '手機 App 或電腦經 <strong>Wi-Fi（UDP）</strong>傳送 CRTP 格式的封包（與 Crazyflie 相容，可用 cfclient 連線），不使用 MAVLink 地面站。'],
+  }[model.firmware];
+  if (!t) return '';
+  return `<section class="panel mav-notice"><h3>這台 ${model.short} 不使用 MAVLink（不適用）</h3>
+    <p>${model.short} 用 <strong>${t[0]}</strong>：${t[1]}</p>
+    <p class="hint">下面是通用的 MAVLink 教學，只有 ArduPilot／PX4 機型（例如本站的 450 教學機、測繪機、農業六軸、VTOL、固定翼與直升機）才會用到。</p></section>`;
+}
+
 let destroyTimer = () => {};
 export function destroy() { destroyTimer(); redraw = () => {}; }
 
 export function render(root, app) {
   const strict = !!app.model.soccerStrict;
-  root.innerHTML = `${strict ? `<section class="panel mav-notice"><h3>這台 ${app.model.short} 不使用 MAVLink</h3>
+  root.innerHTML = `${!strict && app.model.firmware !== 'ardupilot' ? nonMavNotice(app.model) : ''}${strict ? `<section class="panel mav-notice"><h3>這台 ${app.model.short} 不使用 MAVLink</h3>
     <p>F9A-B 用 <strong>Betaflight 飛控＋ELRS 接收機</strong>：遙控指令走 <strong>CRSF</strong>（接收機 → 飛控 UART1），電腦設定走 <strong>MSP</strong>（Betaflight Configurator 經 USB）。比賽中沒有數傳，也禁止自動定位，所以用不到 MAVLink 地面站。</p>
     <p class="hint">下面是通用的 MAVLink 教學（ArduPilot／PX4 機型才會用到，例如本站的 450 教學機、農業六軸）。儀表的示範動畫已改成室內球場的高度範圍（0–3 m）。</p></section>` : ''}${linkPanel()}
   <section class="panel">

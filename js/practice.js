@@ -6,6 +6,7 @@ const T = {
   smoke: { id: 'smoke', text: '用限流器通過冒煙測試', where: 'checks' },
   motors: { id: 'motors', text: '拆槳做馬達方向測試，找出並反轉接反的馬達', where: 'checks' },
   acc: { id: 'acc', text: '放在水平面上校正加速度計', where: 'checks' },
+  cg: { id: 'cg', text: '移動電池把重心調到主翼前緣後 25–30% 翼弦，並確認舵面方向', where: 'checks' },
   cli: { id: 'cli', text: '在韌體 CLI 儲存設定（save／param write）', where: 'cli' },
   hover: { id: 'hover', text: '用定高模式懸停 20 秒不墜毀', where: 'sim' },
   angle: { id: 'angle', text: '切到自穩 Angle 模式飛 20 秒', where: 'sim' },
@@ -19,6 +20,7 @@ const T = {
   land: { id: 'land', text: '飛行後平穩降落並上鎖', where: 'sim' },
   quiz: { id: 'quiz', text: '測驗拿到 80 分以上', where: 'quiz' },
   goal: { id: 'goal', text: '開「比賽」以前鋒身分完全穿過對方球門圈，得 1 分', where: 'sim' },
+  spray: { id: 'spray', text: '定高模式在 2–4 m 高度、以 2–6 m/s 直線飛 50 m（一行噴灑航線）', where: 'sim' },
   goal3: { id: 'goal3', text: '一局 3 分鐘內進 3 球（每次進球後先回己方半場）', where: 'sim' },
 };
 
@@ -34,10 +36,14 @@ export function tasksFor(model) {
     if (model.id === 'race5') return [T.angle, T.lap, T.lap20, T.flip];
     if (model.id === 'fpv5') return [T.angle, T.lap, T.flip, T.land];
     if (model.id === 'lr7') return [T.angle, T.far, T.wind, T.land];
+    if (model.id === 'agri') return [T.hover, T.spray, T.wind, T.land];
+    // 室內機型沒有風、也不飛 100 m；沒有氣壓計就沒有定高
+    if (model.indoor && !model.noBaro) return [T.hover, T.angle, T.land];
+    if (model.indoor && model.category === '教學') return [T.angle, T.lap, T.land];
     if (model.category === 'FPV' || model.category === '微型' || model.category === '足球') return [T.angle, T.lap, T.land];
     return [T.hover, T.wind, T.far, T.land];
   })();
-  return [...BASE, ...fly, T.quiz];
+  return [...BASE, ...(model.wing ? [T.cg] : []), ...fly, T.quiz];
 }
 
 /** 真實世界作業（模擬做完後的延伸）。 */
@@ -47,6 +53,7 @@ export function homework(model) {
   if (model.id === 'race5') return '在空曠場地擺 4 個門，用 Angle 模式飛 5 圈再換 Acro 飛 1 圈，記錄每圈時間，與模擬器的最佳圈速比較，並說明差異來源（風、視訊延遲、搖桿手感）。';
   if (model.firmware === 'betaflight' && model.category !== '微型') return '實機組裝時第一次插電一定要接限流器，拆槳做馬達方向測試。飛完一顆電池後記下實際飛行時間與落地電壓，和設計計算機的估計值比較，差多少？為什麼？';
   if (model.category === '微型') return '在室內用 Angle 模式繞椅子飛 8 字形，記下一顆電池能飛幾分鐘；試著把電池換成較高容量的型號，重新計算推重比並實測差異。';
+  if (model.id === 'agri') return '實機噴灑前先用清水試噴：在定高 3 m、時速約 15 km/h 下量測噴幅與每公頃噴量，調整航線間距（約等於噴幅）與流量，再確認藥箱裝滿時懸停油門與續航是否仍在安全範圍。';
   if (model.wing) return '到模型飛機場，先在地面確認重心（主翼前緣後方約 25–30% 翼弦）與舵面方向，再逆風起飛、繞場飛「起落航線」（一邊、二邊、三邊、四邊、五邊）後降落。比較計算機的巡航時間與實際飛行時間。';
   if (model.layout === 'heli') return '實機直升機第一次起飛前，先用螺距規確認主旋翼在中立油門時約 0°、最高約 +12°；觀察尾旋翼如何抵消反扭力：把尾舵增益調低時機頭會怎麼轉？';
   if (model.vtol) return '用地面站規劃一條 2 公里的航線：垂直起飛、轉換、巡航、轉回多旋翼降落。計算機給的巡航航程夠不夠？預留多少電量作為返航餘裕？';

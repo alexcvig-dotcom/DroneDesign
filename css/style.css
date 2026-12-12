@@ -540,7 +540,7 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin:
 .tag.rule { color: var(--warn); border-color: rgba(255, 200, 87, .45); }
 .warnings li.advisory { color: var(--warn); }
 .field-err { display: block; min-height: 1em; color: var(--bad); font-size: 12px; }
-body.m-strict input.invalid, body.m-strict textarea.invalid { border-color: var(--bad); box-shadow: 0 0 0 2px rgba(255, 92, 92, .25); }
+input.invalid, textarea.invalid { border-color: var(--bad); box-shadow: 0 0 0 2px rgba(255, 92, 92, .25); }
 .strict-rules tr.info td { color: var(--muted); }
 .strict-rules tr.bad td:first-child { color: var(--bad); font-weight: 600; }
 .mav-notice { border-color: rgba(255, 200, 87, .5); }
@@ -556,12 +556,22 @@ body.m-strict .mav-pkt.bad .mav-pkt-head strong { color: var(--bad); }
 .wseg-part li { margin: 3px 0; font-size: 13px; }
 @media (max-width: 600px) {
   /* 表格改成上下堆疊的卡片 */
-  body.m-strict table.stack thead, body.m-strict .mav-table thead { display: none; }
-  body.m-strict table.stack tr, body.m-strict .mav-table tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
-  body.m-strict table.stack td, body.m-strict .mav-table td { display: block; border: 0; padding: 2px 4px; white-space: normal; }
-  body.m-strict table.stack td[data-label]::before { content: attr(data-label) '：'; color: var(--muted); font-size: 12px; }
-  body.m-strict .mav-table td:first-child { white-space: normal; }
-  body.m-strict .cost-grid .table td, body.m-strict .cost-grid .table th { padding: 4px; font-size: 12px; }
-  body.m-strict #model-tags { flex-wrap: wrap; }
+  table.stack thead, .mav-table thead { display: none; }
+  table.stack tr, .mav-table tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+  table.stack td, .mav-table td { display: block; border: 0; padding: 2px 4px; white-space: normal; }
+  table.stack td[data-label]::before { content: attr(data-label) '：'; color: var(--muted); font-size: 12px; }
+  .mav-table td:first-child { white-space: normal; }
+  .cost-grid .table td, .cost-grid .table th { padding: 4px; font-size: 12px; }
+  #model-tags { flex-wrap: wrap; }
 }
 body.m-strict .dirlabel { paint-order: stroke; stroke: #11161d; stroke-width: 4px; stroke-linejoin: round; }
+
+/* 固定翼重心條 */
+.cg-bar { position: relative; height: 14px; border-radius: 7px; background: var(--line, #ddd); margin: 10px 0 4px; }
+.cg-bar .cg-ok { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--good, #2a8) 45%, transparent); border-radius: 7px; }
+.cg-bar .cg-dot { position: absolute; top: -4px; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; background: var(--good, #2a8); border: 2px solid #fff; }
+.cg-bar .cg-dot.bad { background: var(--bad, #c33); }
+.fixed-spec.volt { margin-top: 8px; }
+.fixed-spec.volt.bad { outline: 2px solid var(--bad); }
+.fixed-spec.volt.bad strong { color: var(--bad); }
+.kpi.warn strong { color: var(--warn); }
