@@ -264,6 +264,13 @@ document.getElementById('reset-all').addEventListener('click', () => {
   store.models = {}; store.introDismissed = false; app.tab = 'build'; save(); renderIntro(); selectModel(app.model.id); toast('已重設所有機型的進度');
 });
 
+document.getElementById('share').addEventListener('click', () => {
+  const url = `${location.origin}${location.pathname}${hashFor(app.model.id, app.tab)}`;
+  const ok = () => toast(`已複製連結：${url}`, 'good');
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(ok, () => toast(`請手動複製：${url}`, 'info'));
+  else toast(`請手動複製：${url}`, 'info');
+});
+
 const TAB_IDS = TABS.map((t) => t.id);
 function applyHash() {
   const r = modelFromHash(location.hash, TAB_IDS);

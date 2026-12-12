@@ -150,6 +150,7 @@ function draw(root, app) {
       <div class="meter"><span>待機電流</span><strong>${build.checks.smoke ? (model.avionicsA).toFixed(2) + ' A' : '—'}</strong></div>
       <div class="meter"><span>限流器</span><strong>${mt.smokeRunning ? '<span class="blink">測試中…</span>' : build.checks.smoke ? '未觸發 ✓' : '—'}</strong></div>
     </div>
+    ${build.checks.smoke ? `<p class="hint">待機電流 ${model.avionicsA.toFixed(2)} A 是馬達不轉時飛控、接收機${model.parts.some((p) => p.cat === 'vtx') ? '、圖傳' : ''}${model.parts.some((p) => p.cat === 'gps') ? '、GPS' : ''}等電子設備的耗電（教學估計值）。若明顯高出很多（例如超過 2 倍）或持續上升，代表可能有短路或零件發熱，應立即斷電檢查。</p>` : ''}
     <div class="btn-row">
       <button class="btn" data-act="smoke" ${ready.smoke.ok && !mt.smokeRunning ? '' : 'disabled'}>接上限流器並插電</button>
       ${ready.smoke.ok ? '' : '<button class="btn ghost" data-act="gotobuild">前往組裝</button>'}
