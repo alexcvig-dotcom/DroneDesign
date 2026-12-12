@@ -22,6 +22,10 @@
 
   <section id="intro" class="intro" hidden></section>
 
+  <div class="picker-tools">
+    <label class="search"><span aria-hidden="true">🔍</span><input id="model-search" type="search" placeholder="搜尋機型：例如 5 吋、ArduPilot、農業、F9A" aria-label="搜尋機型" autocomplete="off" /></label>
+    <span id="search-count" class="muted" aria-live="polite"></span>
+  </div>
   <nav id="caa-nav" class="caa-nav" aria-label="依民航局分類瀏覽機型"></nav>
   <div class="hscroll" id="picker-wrap"><nav id="model-picker" class="model-picker" aria-label="選擇機型"></nav></div>
   <p class="picker-legend">外框＝目前選擇　✓＝已組裝（不含槳）　★＝練習任務全部完成</p>
@@ -32,7 +36,7 @@
       <h2 id="model-name"></h2>
       <p id="model-summary"></p>
     </div>
-    <div class="head-actions"><div id="model-tags" class="tags"></div><button id="share" class="btn small ghost" title="複製目前機型與分頁的連結">🔗 複製分享連結</button></div>
+    <div class="head-actions"><div id="model-tags" class="tags"></div><button id="share" class="btn small ghost" title="複製目前機型與分頁的連結">🔗 複製分享連結</button><button id="reset-model" class="btn small ghost" title="只重設這台的組裝、檢查、計算機選擇、CLI、測驗與任務">↺ 重設這台</button></div>
   </section>
 
   <div class="hscroll" id="tabs-wrap"><nav id="tabs" class="tabs" role="tablist"></nav></div>
@@ -47,6 +51,7 @@
   </footer>
 
   <div id="toast" class="toast" role="status"></div>
+  <div id="undo" class="undo" role="status" hidden><span id="undo-text"></span><button class="btn small" id="undo-btn">復原</button><button class="toast-x" id="undo-x" aria-label="關閉">×</button></div>
   <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
   <script type="module" src="js/main.js"></script>
 </body>

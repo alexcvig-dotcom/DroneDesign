@@ -12,8 +12,26 @@ export function createBuild(model) {
   return { modelId: model.id, installed: [], checks: { smoke: false, motors: false, acc: false }, motorFixes: {} };
 }
 
+/**
+ * 依選擇取得零件規格。設計計算機的自訂參數會覆寫型錄值：
+ * sel.kv（馬達 KV）、sel.c（電池放電倍率）；sel.payload（酬載克數）在 fullWeight 加上。
+ */
 export function resolveSelection(sel) {
-  return { motor: MOTORS[sel.motor], prop: PROPS[sel.prop], battery: BATTERIES[sel.battery] };
+  let motor = MOTORS[sel.motor], battery = BATTERIES[sel.battery];
+  if (sel.kv > 0 && sel.kv !== motor.kv) motor = { ...motor, kv: sel.kv, name: `${motor.name.replace(/\s*\d+KV/, '')} ${sel.kv}KV（自訂）`, custom: true };
+  if (sel.c > 0 && sel.c !== battery.C) battery = { ...battery, C: sel.c, name: `${battery.name.replace(/\s*\d+C.*$/, '')} ${sel.c}C（自訂）`, custom: true };
+  return { motor, prop: PROPS[sel.prop], battery };
+}
+
+/** 自訂參數的合理範圍（教學用）。 */
+export const CUSTOM_LIMITS = { payload: [0, 50000], kv: [50, 40000], c: [1, 200] };
+
+/** 把輸入整理成合法的自訂參數；空白或 0 代表用型錄預設。 */
+export function cleanCustom(key, raw) {
+  const v = Number(raw);
+  if (raw === '' || raw == null || !Number.isFinite(v) || v <= 0) return key === 'payload' ? 0 : null;
+  const [lo, hi] = CUSTOM_LIMITS[key];
+  return Math.round(Math.min(hi, Math.max(lo, v)));
 }
 
 export function partQty(model, part) {
@@ -39,7 +57,7 @@ export function weightOf(model, sel, partIds) {
 }
 
 export function fullWeight(model, sel) {
-  return weightOf(model, sel, model.parts.map((p) => p.id));
+  return weightOf(model, sel, model.parts.map((p) => p.id)) + (sel.payload > 0 ? sel.payload : 0);
 }
 
 export function designFor(model, sel) {
@@ -167,7 +185,8 @@ export function readiness(model, build) {
  * 推力需要馬達、螺旋槳、電調與電池都已安裝；飛行時間另外需要能懸停。
  */
 export function liveStats(model, build, sel) {
-  const weightG = weightOf(model, sel, build.installed);
+  // 自訂酬載在全部裝好後才掛上
+  const weightG = weightOf(model, sel, build.installed) + (isComplete(model, build) && sel.payload > 0 ? sel.payload : 0);
   const auwG = fullWeight(model, sel);
   const escId = escPartId(model);
   const powered = has(build, 'motors') && has(build, 'props') && has(build, 'battery') && (!escId || has(build, escId));

@@ -16,6 +16,7 @@ import * as mavlinkView from './ui/mavlink-view.js';
 import * as tasksView from './ui/tasks-view.js';
 import { tasksFor, progress } from './practice.js';
 import { modelFromHash, hashFor } from './routes.js';
+import { matchesSearch } from './search.js';
 
 const STORAGE_KEY = 'dronedesign:v1';
 const TABS = [
@@ -47,6 +48,7 @@ function modelState(id) {
   s.sel ??= defaultSelection(model);
   // 選項若已不在清單（例如資料更新），回到預設
   for (const k of ['battery', 'motor', 'prop']) if (!model.options[k].includes(s.sel[k])) s.sel[k] = model.defaults[k];
+  for (const k of ['kv', 'c']) if (s.sel[k] != null && !(s.sel[k] > 0)) delete s.sel[k];
   return s;
 }
 
@@ -59,7 +61,7 @@ export const app = {
   get build() { return this.state.build; },
   get sel() { return this.state.sel; },
   get report() {
-    const key = `${this.model.id}|${this.sel.battery}|${this.sel.motor}|${this.sel.prop}`;
+    const key = `${this.model.id}|${JSON.stringify(this.sel)}`;
     if (reportCache.key !== key) reportCache = { key, value: designReport(this.model, this.sel) };
     return reportCache.value;
   },
@@ -69,12 +71,19 @@ export const app = {
   setBuild(build) { this.state.build = build; save(); renderStats(); },
   setSel(patch) {
     Object.assign(this.state.sel, patch);
+    for (const [k, v] of Object.entries(patch)) if (v == null) delete this.state.sel[k];
     // 動力零件改變後 CLI 參數需重新產生
     delete this.state.cli;
     save(); renderStats();
   },
   setCli(cli) { this.state.cli = cli; save(); },
   setQuizBest(score) { this.state.quizBest = Math.max(this.state.quizBest ?? 0, score); save(); },
+  /** 保存作答歷史（每個機型最近 30 次）。 */
+  addQuizResult(r) {
+    const st = this.state;
+    st.quizHistory = [...(st.quizHistory ?? []), { date: new Date().toISOString(), ...r }].slice(-30);
+    save();
+  },
   goto(tab) { selectTab(tab); },
   toast,
   // 電池是否插著（只在這次瀏覽有效，不存檔）
@@ -136,6 +145,7 @@ function cardMarks(m) {
 
 function renderPicker() {
   const nav = document.getElementById('model-picker');
+  const hit = (m) => matchesSearch(m, searchQ);
   const card = (m) => {
     const active = m.id === app.model.id;
     return `<button class="model-card ${active ? 'active' : ''}" data-model="${m.id}" title="${m.name}${active ? '（目前選擇）' : ''}" aria-pressed="${active}">
@@ -146,14 +156,20 @@ function renderPicker() {
     </button>`;
   };
   // 依民航局構造分類分組
-  nav.innerHTML = groupByCaa(MODELS).map((g) => `<section class="model-group ${g.models.length ? '' : 'empty'}" aria-label="${g.name}">
-      <h3 class="group-label" title="${g.desc}">${g.name}<small>${g.models.length}</small></h3>
-      <div class="group-cards">${g.models.length ? g.models.map(card).join('') : `<div class="model-card placeholder" title="${g.desc}"><span class="label">尚無機型</span><span class="cat">${g.short}</span></div>`}</div>
-    </section>`).join('');
+  const groups = groupByCaa(MODELS).map((g) => ({ ...g, shown: g.models.filter(hit) }));
+  const total = groups.reduce((a, g) => a + g.shown.length, 0);
+  nav.innerHTML = groups.filter((g) => !searchQ || g.shown.length).map((g) => `<section class="model-group ${g.models.length ? '' : 'empty'}" data-group="${g.id}" aria-label="${g.name}">
+      <h3 class="group-label" title="${g.desc}">${g.name}<small>${searchQ ? `${g.shown.length}/${g.models.length}` : g.models.length}</small></h3>
+      <div class="group-cards">${g.shown.length ? g.shown.map(card).join('') : `<div class="model-card placeholder" title="${g.desc}"><span class="label">尚無機型</span><span class="cat">${g.short}</span></div>`}</div>
+    </section>`).join('') || '<p class="muted no-hit">找不到符合的機型，換個關鍵字試試（例如「四軸」「固定翼」「Betaflight」）。</p>';
+  document.getElementById('search-count').textContent = searchQ ? `找到 ${total} 台` : '';
   revealActive('model-picker', '.model-card.active');
   const cur = caaClassOf(app.model);
   document.getElementById('caa-nav').innerHTML = groupByCaa(MODELS).map((g) => `<button class="caa-chip ${g.id === cur ? 'active' : ''}" data-caa="${g.id}" title="${g.desc}" aria-pressed="${g.id === cur}">${g.name}<small>${g.models.length}</small></button>`).join('');
 }
+
+let searchQ = '';
+document.getElementById('model-search').addEventListener('input', (e) => { searchQ = e.target.value.trim(); renderPicker(); });
 
 /** 把選中的卡片／分頁捲進可視範圍（只捲水平，不動整頁）。 */
 function revealActive(id, sel) {
@@ -271,15 +287,41 @@ document.getElementById('caa-nav').addEventListener('click', (e) => {
   const b = e.target.closest('[data-caa]');
   if (!b) return;
   const box = document.getElementById('model-picker');
-  const g = box.querySelectorAll('.model-group')[[...b.parentElement.children].indexOf(b)];
+  const g = box.querySelector(`.model-group[data-group="${b.dataset.caa}"]`);
   if (g) box.scrollTo({ left: g.offsetLeft - box.offsetLeft - 8, behavior: 'smooth' });
 });
 document.getElementById('tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tab]');
   if (b) selectTab(b.dataset.tab);
 });
+// 重設與復原：重設前把舊資料存起來，10 秒內可按「復原」還原
+let undoSnap = null, undoTimer;
+function offerUndo(text, restore) {
+  undoSnap = restore;
+  const el = document.getElementById('undo');
+  document.getElementById('undo-text').textContent = text;
+  el.hidden = false;
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => { el.hidden = true; undoSnap = null; }, 10000);
+}
+document.getElementById('undo-btn').addEventListener('click', () => {
+  if (undoSnap) { undoSnap(); undoSnap = null; toast('已復原', 'good'); }
+  document.getElementById('undo').hidden = true;
+});
+document.getElementById('undo-x').addEventListener('click', () => { document.getElementById('undo').hidden = true; undoSnap = null; });
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+document.getElementById('reset-model').addEventListener('click', () => {
+  const id = app.model.id;
+  const before = store.models[id] ? clone(store.models[id]) : null;
+  delete store.models[id];
+  app.power = false; save(); selectModel(id);
+  offerUndo(`已重設「${app.model.short}」的進度`, () => { if (before) store.models[id] = before; save(); selectModel(id); });
+});
 document.getElementById('reset-all').addEventListener('click', () => {
-  store.models = {}; store.introDismissed = false; app.tab = 'build'; save(); renderIntro(); selectModel(app.model.id); toast('已重設所有機型的進度');
+  const before = { models: clone(store.models), intro: store.introDismissed, tab: app.tab };
+  store.models = {}; store.introDismissed = false; app.tab = 'build'; save(); renderIntro(); selectModel(app.model.id);
+  offerUndo('已重設所有機型的進度', () => { store.models = before.models; store.introDismissed = before.intro; app.tab = before.tab; save(); renderIntro(); selectModel(app.model.id); });
 });
 
 document.getElementById('share').addEventListener('click', () => {

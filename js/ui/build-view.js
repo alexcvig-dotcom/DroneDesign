@@ -2,9 +2,12 @@ import { droneSvg } from './drone-svg.js';
 import { install, remove, canInstall, canRemove, partWeight, partQty, assemblyOrder, nextInstallable, nextRemovable, assembleAllButProps, isReadyForChecks, isPropPart } from '../build.js';
 import { formatMass } from '../physics.js';
 import { partCardHtml } from './part-card.js';
+import { costBreakdown, formatNT } from '../cost.js';
+import { downloadText, toCsv, printHtml, esc } from './export.js';
 
 let log = [];
 let focus = null;
+let confirmRemove = null; // 已點選、等待確認拆下的零件
 let view3d = null;
 let mode3d = null; // null = 依偏好；true／false = 使用者切換
 const PREF = 'dronedesign:build3d';
@@ -22,6 +25,7 @@ function want3d() {
 export function render(root, app) {
   log = [];
   focus = null;
+  confirmRemove = null;
   root.innerHTML = `
     <div class="grid-2">
       <section class="panel">
@@ -55,13 +59,19 @@ export function render(root, app) {
           </div>
         </div>
         <ol class="parts" id="parts"></ol>
+        <div class="btn-row export-row"><button class="btn small ghost" data-act="print-parts">🖨 列印零件清單</button><button class="btn small ghost" data-act="csv-parts">匯出 CSV</button></div>
         <div id="nextstep"></div>
         <div class="log" id="log" aria-live="polite"></div>
       </section>
     </div>`;
 
   const refresh = () => draw(root, app);
-  const pickPart = (id) => { focus = id; doToggle(app, id, !app.build.installed.includes(id)); refresh(); };
+  // 已安裝的零件：先顯示說明，按「拆下」才拆，避免誤觸；未安裝的直接安裝
+  const pickPart = (id) => {
+    if (app.build.installed.includes(id)) { focus = id; confirmRemove = id; }
+    else { confirmRemove = null; doToggle(app, id, true); }
+    refresh();
+  };
   const setMode = async (on) => {
     destroy();
     if (on) {
@@ -95,6 +105,10 @@ export function render(root, app) {
     }
     if (act === 'resetview') return view3d?.resetView();
     if (act === 'gochecks') return app.goto('checks');
+    if (act === 'remove-focus') { const id = confirmRemove; confirmRemove = null; if (id) doToggle(app, id, false); return refresh(); }
+    if (act === 'cancel-remove') { confirmRemove = null; return refresh(); }
+    if (act === 'print-parts') return printHtml(`${model.name} 零件清單`, partsTableHtml(app));
+    if (act === 'csv-parts') return downloadText(`零件清單-${model.id}.csv`, toCsv(partsRows(app)), 'text/csv');
     if (act === 'next') {
       const id = nextInstallable(model, app.build);
       if (!id) {
@@ -117,10 +131,9 @@ export function render(root, app) {
       for (const id of [...assemblyOrder(model)].reverse()) if (b.installed.includes(id)) b = remove(model, b, id).build;
       app.setBuild(b); addLog('一次拆解全部零件'); app.log('一次拆解全部零件');
     } else if (partEl) {
-      const id = partEl.dataset.part;
-      focus = id;
-      doToggle(app, id, !app.build.installed.includes(id));
+      return pickPart(partEl.dataset.part);
     } else return;
+    confirmRemove = null;
     refresh();
   });
   if (want3d()) setMode(true); else refresh();
@@ -196,7 +209,9 @@ function draw(root, app) {
     </li>`;
   }).join('');
   const fp = model.parts.find((x) => x.id === focus);
-  root.querySelector('#tip').innerHTML = partCardHtml(app, fp?.id, '提示：先從機架開始，螺旋槳要等通電檢查都通過後再裝。點選零件可以看它的用途、規格與參考價。');
+  const rm = confirmRemove && build.installed.includes(confirmRemove) ? canRemove(model, build, confirmRemove) : null;
+  root.querySelector('#tip').innerHTML = partCardHtml(app, fp?.id, '提示：先從機架開始，螺旋槳要等通電檢查都通過後再裝。點選零件可以看它的用途、規格與參考價。')
+    + (rm ? `<div class="remove-confirm">${rm.ok ? `<span>要拆下「${model.parts.find((x) => x.id === confirmRemove).name}」嗎？</span><button class="btn small warn" data-act="remove-focus">拆下</button>` : `<span class="muted">目前不能拆：${rm.reason}</span>`}<button class="btn small ghost" data-act="cancel-remove">${rm.ok ? '不用了' : '知道了'}</button></div>` : '');
   root.querySelector('#nextstep').innerHTML = nextStepHtml(model, build);
   root.querySelector('#log').innerHTML = log.map((l) => `<div class="log-line ${l.kind}">${l.text}</div>`).join('');
 }
@@ -210,4 +225,25 @@ function nextStepHtml(model, build) {
   }
   if (!props) return '<div class="next-step"><span>✓ 通電檢查已通過，現在可以（先拔電池）安裝螺旋槳，注意正反槳。</span></div>';
   return '';
+}
+
+/** 零件清單（列印／匯出用）：名稱、數量、重量、參考價，含合計。 */
+function partsRows(app) {
+  const { model, sel, build } = app;
+  const c = costBreakdown(model, sel);
+  const rows = assemblyOrder(model).map((id) => {
+    const p = model.parts.find((x) => x.id === id);
+    const cr = c.rows.find((r) => r.id === id);
+    return [p.name, partQty(model, p), Math.round(partWeight(model, p, sel) * 10) / 10, cr?.total ?? 0, build.installed.includes(id) ? '已安裝' : '未安裝'];
+  });
+  if (sel.payload > 0) rows.push(['自訂酬載', 1, sel.payload, 0, '']);
+  const totalW = rows.reduce((a, r) => a + Number(r[2]), 0);
+  return [['零件', '數量', '重量 (g)', '參考價 (NT$)', '狀態'], ...rows, ['合計', '', Math.round(totalW * 10) / 10, c.total, '']];
+}
+
+function partsTableHtml(app) {
+  const [head, ...rows] = partsRows(app);
+  return `<p>依組裝順序排列。參考價為教學用粗估（新台幣），不含遙控器、充電器與運費。</p>
+    <table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r, i) => `<tr${i === rows.length - 1 ? ' style="font-weight:700"' : ''}>${r.map((c, j) => `<td>${esc(j === 3 && c !== '' ? formatNT(c) : c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }

@@ -4,6 +4,7 @@ import { motorLayout } from '../data/models.js';
 import { operatingPoint } from '../physics.js';
 import { mainPowerSpec } from '../cli.js';
 import { dirName, posName } from '../quiz.js';
+import { printHtml, esc } from './export.js';
 
 let mt = null; // 馬達測試的暫存狀態
 let level = null; // 加速度計校正：機體目前的傾斜（度）
@@ -91,6 +92,7 @@ function onClick(e, root, app) {
   }
   if (act === 'gotobuild') return app.goto('build');
   if (act === 'gotosim') return app.goto('sim');
+  if (act === 'print-check') return printHtml(`${app.model.name} 通電與起飛前檢查表`, checklistHtml(app));
   const m = mt.motors[i];
   // 被擋下的操作一律在面板內顯示原因與下一步，不可靜默
   if (!app.ready.motors.ok && act !== 'reset') {
@@ -193,7 +195,8 @@ function draw(root, app) {
     <div class="panel-head"><h3>4. 起飛前檢查</h3>${badge(ready.fly.ok)}</div>
     <ul class="checklist">${items.map(([t, ok]) => `<li class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${t}</li>`).join('')}</ul>
     ${app.report.warnings.length ? `<p class="warn-box">設計計算機有 ${app.report.warnings.length} 項警告，仍可試飛，但實機可能過熱或損壞。</p>` : ''}
-    <div class="btn-row"><button class="btn" data-act="gotosim" ${ready.fly.ok ? '' : 'disabled'}>前往模擬飛行</button>${ready.fly.ok ? '' : `<span class="muted">${ready.fly.reason}</span>`}</div>`;
+    <div class="btn-row"><button class="btn" data-act="gotosim" ${ready.fly.ok ? '' : 'disabled'}>前往模擬飛行</button>${ready.fly.ok ? '' : `<span class="muted">${ready.fly.reason}</span>`}</div>
+    <div class="btn-row export-row"><button class="btn small ghost" data-act="print-check">🖨 列印紙本檢查表（實機用）</button></div>`;
 }
 
 function drawPowerAcc(root, app) {
@@ -240,3 +243,23 @@ function blockActions(app) {
 }
 
 function badge(ok) { return `<span class="badge ${ok ? 'good' : ''}">${ok ? '通過' : '未完成'}</span>`; }
+
+/** 實機用的紙本檢查表：依機型的馬達配置、接頭與步驟產生，空格讓學生打勾簽名。 */
+function checklistHtml(app) {
+  const { model, report } = app;
+  const pw = mainPowerSpec(model, report);
+  const motors = motorLayout(model);
+  const box = (t) => `<li><span class="box"></span>${esc(t)}</li>`;
+  return `<p>機型：${esc(model.name)}　學生：＿＿＿＿＿＿　日期：＿＿＿＿＿＿</p>
+  <h2>1. 組裝後、第一次通電前</h2><ul style="list-style:none;padding:0">
+    ${box('所有螺絲鎖緊（馬達螺絲長度不可頂到線圈）')}${box('焊點無短路、無冷焊，正負極已用三用電表量過不導通')}
+    ${box('螺旋槳尚未安裝')}${box(`主電源接頭 ${pw.connector}、${pw.awg} AWG 線材已確認`)}${box('串接限流器（smoke stopper）')}</ul>
+  <h2>2. 冒煙測試</h2><ul style="list-style:none;padding:0">${box(`接上限流器插電，限流器未觸發；待機電流約 ${model.avionicsA.toFixed(2)} A`)}${box('無異味、無冒煙、無零件發燙')}</ul>
+  <h2>3. 馬達方向測試（拆槳）</h2>
+  <table><thead><tr><th>馬達</th><th>位置</th><th>應有轉向</th><th>實際轉向</th><th>確認</th></tr></thead><tbody>
+    ${motors.map((m) => `<tr><td>M${m.num}</td><td>${esc(posName(m.angle))}${m.level ? (m.level === 'top' ? '（上）' : '（下）') : ''}</td><td>${m.dir}</td><td></td><td><span class="box"></span></td></tr>`).join('')}
+  </tbody></table>
+  <h2>4. 校正與設定</h2><ul style="list-style:none;padding:0">${box('加速度計已在水平面校正')}${box('韌體參數已寫入並存檔（電池容量、低電壓保護、失控保護）')}${box('遙控器搖桿方向、開關、解鎖動作已確認')}</ul>
+  <h2>5. 起飛前</h2><ul style="list-style:none;padding:0">${box('拔電池後依轉向安裝正反槳，槳帽鎖緊')}${box('電池充滿、固定帶確實')}${box('場地淨空、人員在安全距離外')}${box('先低空懸停確認，再進行任務')}</ul>
+  <p>指導老師簽名：＿＿＿＿＿＿＿＿</p>`;
+}
