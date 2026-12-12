@@ -118,6 +118,25 @@ export function checkParamValue(p, raw) {
   return {};
 }
 
+/** 馬達磁極數：小於 5 g 的微型馬達多為 9N12P（12 極），其餘 12N14P（14 極）。 */
+export function motorPoles(motor) { return motor.w < 5 ? 12 : 14; }
+
+/** F9A-B 的 LED 燈條設定：隊伍顏色索引（Betaflight 預設色盤 2＝紅、10＝藍）。 */
+export const TEAM_COLOR = { red: { idx: 2, name: '紅' }, blue: { idx: 10, name: '藍' } };
+
+/** Betaflight led 指令：外圈 n 顆排成一圈，後方燈接在燈條尾端。color 為色盤索引。 */
+export function ledStripLines(model, color = TEAM_COLOR.red.idx) {
+  const r = model.rules;
+  const lines = [];
+  for (let i = 0; i < r.minLeds; i++) {
+    const a = (i / r.minLeds) * Math.PI * 2;
+    const x = Math.round(7.5 + 7 * Math.sin(a)), y = Math.round(7.5 - 7 * Math.cos(a));
+    lines.push(`led ${i} ${x},${y}::C:${color}`);
+  }
+  for (let k = 0; k < r.rearLeds; k++) lines.push(`led ${r.minLeds + k} ${5 + k},15::C:${color}`);
+  return lines;
+}
+
 /** 產生參數表：[{ key, value, comment }] */
 export function generateParams(model, design, report) {
   const b = design.battery;
@@ -135,7 +154,7 @@ export function generateParams(model, design, report) {
     add('serialrx_provider', 'CRSF', 'ELRS 接收機使用 CRSF 協定');
     add('motor_pwm_protocol', proto.bf, '數位電調協定（與接線圖一致）');
     add('dshot_bidir', 'ON', '雙向 DShot：RPM 濾波需要');
-    add('motor_poles', design.motor.w < 5 ? 12 : 14, '馬達磁極數');
+    add('motor_poles', motorPoles(design.motor), model.soccerStrict ? `馬達磁極數（${design.motor.name.split(' ')[0]}：${motorPoles(design.motor) === 12 ? '9N12P' : '12N14P'}）` : '馬達磁極數');
     add('yaw_motors_reversed', 'OFF', 'OFF＝槳內轉（props in）');
     add('vbat_max_cell_voltage', Math.round(chem.full * 100), `滿電 ${chem.full} V/cell`);
     add('vbat_warning_cell_voltage', Math.round((chem.empty + 0.2) * 100), '低電壓警告');
@@ -143,11 +162,19 @@ export function generateParams(model, design, report) {
     add('bat_capacity', b.mAh, 'mAh，OSD 用量顯示');
     add('motor_output_limit', limit, limit < 100 ? `限制輸出以免超過電調 ${design.esc.ratingA} A` : '不限制');
     add('throttle_limit_type', 'OFF');
-    add('small_angle', 180, '允許任何角度解鎖（自由式翻轉後重新起飛）');
-    add('osd_vbat_pos', 2433, 'OSD 顯示電池電壓');
-    add('osd_current_pos', 2465, 'OSD 顯示電流');
-    add('osd_mah_drawn_pos', 2497, 'OSD 顯示已用 mAh');
-    add('hover_throttle', Math.round(1000 + hoverThr * 1000), '估計懸停油門（us）');
+    if (model.soccerStrict) {
+      // F9A-B：預設 25° 內才能解鎖（翻倒時不會誤解鎖），翻正用 Turtle 模式（規則允許）
+      add('small_angle', 25, '傾斜超過 25° 不能解鎖（安全）；翻倒後用 Turtle 模式翻正');
+      add('failsafe_procedure', 'DROP', '失控保護：馬達立即停止（FAI 規則要求）');
+      add('ledstrip_profile', 'STATUS', 'LED 依下方 led 設定顯示隊伍顏色');
+      // 室內球場不用 OSD（沒有圖傳），也沒有氣壓計定高（FAI 禁止自動高度修正），所以不輸出 OSD 與懸停油門
+    } else {
+      add('small_angle', 180, '允許任何角度解鎖（自由式翻轉後重新起飛）');
+      add('osd_vbat_pos', 2433, 'OSD 顯示電池電壓');
+      add('osd_current_pos', 2465, 'OSD 顯示電流');
+      add('osd_mah_drawn_pos', 2497, 'OSD 顯示已用 mAh');
+      add('hover_throttle', Math.round(1000 + hoverThr * 1000), '估計懸停油門（us）');
+    }
   } else if (fw === 'ardupilot' && model.layout === 'plane') {
     // ArduPlane：沒有 FRAME_CLASS，舵面與油門由 SERVOn_FUNCTION 指定
     add('SERVO1_FUNCTION', 4, '4＝副翼（兩顆副翼伺服用 Y 線）');
@@ -232,10 +259,27 @@ export function firmwareInfo(model, design) {
   return info[model.firmware];
 }
 
-/** 產生完整設定文字（diff 形式）。 */
-export function renderConfig(model, params) {
+/**
+ * 產生完整設定文字（diff 形式）。opts.forDiff：CLI 的 diff 指令輸出（不含最後的 save）。
+ */
+export function renderConfig(model, params, opts = {}) {
   const fw = model.firmware;
   const lines = [];
+  if (fw === 'betaflight' && model.soccerStrict) {
+    const n = model.rules.minLeds + model.rules.rearLeds;
+    lines.push(`# ${model.name} — 由設計計算機產生`);
+    lines.push(opts.forDiff ? '# diff（只列出和預設值不同的設定；要寫入飛控請再輸入 save）' : '# 整段貼到 Betaflight CLI：最後一行 save 會儲存並重新開機');
+    lines.push('feature RX_SERIAL', 'feature TELEMETRY', 'feature LED_STRIP');
+    lines.push('serial 0 64 115200 57600 0 115200    # UART1（serial 0）＝ ELRS 接收機（CRSF），與接線圖一致');
+    lines.push(`# LED 燈條：外圈 ${model.rules.minLeds} 顆＋後方 ${model.rules.rearLeds} 顆單線串接，共 ${n} 顆；C＝固定顏色，2＝紅隊、10＝藍隊（前鋒改用對方顏色）`);
+    lines.push(...ledStripLines(model));
+    for (const p of params) {
+      if (p.key === 'mixer') lines.push(`mixer ${p.value}`);
+      else lines.push(`set ${p.key} = ${p.value}${p.comment ? `    # ${p.comment}` : ''}`);
+    }
+    if (!opts.forDiff) lines.push('save');
+    return lines.join('\n');
+  }
   if (fw === 'betaflight') {
     lines.push(`# ${model.name} — 由設計計算機產生`, '# diff', 'feature RX_SERIAL', 'feature TELEMETRY', 'serial 1 64 115200 57600 0 115200');
     for (const p of params) {
@@ -306,7 +350,7 @@ export function runCommand(model, state, input) {
       if (!rest.length) out.push(`mixer ${p.value}`);
       else { p.value = rest[0].toUpperCase(); dirty = true; out.push(`mixer ${p.value}`); if (p.value !== MIXER[model.layout]) out.push(`# 警告：此機型應為 ${MIXER[model.layout]}，錯誤的混控會讓機體一起飛就翻覆！`); }
     } else if (h === 'diff' || h === 'dump') {
-      out.push(...renderConfig(model, params).split('\n'));
+      out.push(...renderConfig(model, params, { forDiff: true }).split('\n'));
     } else if (h === 'save') {
       out.push('# saving', '# 重新開機中...', '# 已儲存。'); dirty = false;
     } else if (h === 'defaults') {

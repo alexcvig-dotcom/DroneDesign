@@ -66,7 +66,7 @@ export const app = {
     return reportCache.value;
   },
   get stats() { return liveStats(this.model, this.build, this.sel); },
-  get ready() { return readiness(this.model, this.build); },
+  get ready() { return readiness(this.model, this.build, this.report); },
   tab: 'build',
   setBuild(build) { this.state.build = build; save(); renderStats(); },
   setSel(patch) {
@@ -225,7 +225,11 @@ function renderHead() {
   const sizeTag = m.layout === 'plane' ? `翼展 ${m.wheelbase} mm` : m.layout === 'heli' ? `主旋翼直徑 ${m.wheelbase} mm` : `軸距 ${m.wheelbase} mm`;
   const motorTag = m.layout === 'plane' ? '1 顆拉力馬達' : m.layout === 'heli' ? '1 顆主馬達' : `${m.motorCount} 升力馬達`;
   const caa = CAA_BY_ID[caaClassOf(m)];
-  document.getElementById('model-tags').innerHTML = `<span class="tag caa" title="民航局構造分類：${caa.desc}">${caa.name}</span>` + [layout, motorTag, sizeTag, fw].map((t) => `<span class="tag">${t}</span>`).join('');
+  const R = m.soccerStrict ? m.rules : null;
+  // F9A-B：頁首直接列出比賽規格
+  const ruleTags = R ? [`≤ ${R.maxWeightG} g`, `≤ ${R.maxCells}S`, `槳 ≤ ${R.maxPropIn} 吋`, `球籠 ${R.cageMm / 10} cm（≤ ${(R.cageMm + R.cageTolMm) / 10} cm）`, `LED ≥ ${R.minLeds}＋後 ≥ ${R.rearLeds}`, `場地 ${R.arenaL}×${R.arenaW} m・籠高 ${R.cageHeightM} m`, `球門 外 ${R.ringOuterCm}／內 ${R.ringInnerCm} cm`] : [];
+  document.getElementById('model-tags').innerHTML = `<span class="tag caa" title="民航局構造分類：${caa.desc}">${caa.name}</span>` + [layout, motorTag, sizeTag, fw].map((t) => `<span class="tag">${t}</span>`).join('') + ruleTags.map((t) => `<span class="tag rule" title="FAI CIAM F9 2026 規格">${t}</span>`).join('');
+  document.body.classList.toggle('m-strict', !!m.soccerStrict);
 }
 
 export function renderStats() {
@@ -239,7 +243,9 @@ export function renderStats() {
     item('推重比', s.tw == null ? '—' : `${s.tw.toFixed(2)}:1`, twCls, s.powered ? '以目前已安裝的零件計算' : '需裝好馬達、槳、電調與電池'),
     item(app.model.wing ? '巡航時間' : '懸停時間', s.flightMin == null ? '—' : formatMinutes(s.flightMin), s.flightMin == null ? 'muted' : '', app.model.wing ? '使用 80% 電量、以巡航速度平飛的估計' : '使用 80% 電量的懸停估計'),
     item('組裝', `${s.installedCount}/${s.totalParts}`, s.complete ? 'good' : ''),
-    item('可飛行', r.fly.ok ? '是' : '否', r.fly.ok ? 'good' : 'muted', r.fly.reason ?? ''),
+    r.gates
+      ? item('可飛行', r.fly.ok ? '是' : '否', r.fly.ok ? 'good' : r.gates.assembled.ok ? 'bad' : 'muted', `組裝完成：${r.gates.assembled.ok ? '✓' : '✗'}　規則合格：${r.gates.rules.ok ? '✓' : '✗'}　電系安全：${r.gates.power.ok ? '✓' : '✗'}${r.fly.reason ? `\n${r.fly.reason}` : ''}`)
+      : item('可飛行', r.fly.ok ? '是' : '否', r.fly.ok ? 'good' : 'muted', r.fly.reason ?? ''),
   ].join('');
   const marks = document.querySelector(`.model-card[data-model="${app.model.id}"] .marks`);
   if (marks) marks.innerHTML = cardMarks(app.model);

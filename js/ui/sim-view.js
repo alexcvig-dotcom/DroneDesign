@@ -1,7 +1,7 @@
 import { createSim, step, arm, toggleTransition, forwardVec, FLIGHT_MODES, flightModeOf, setFlightMode, cycleFlightMode, setWind } from '../sim/flight.js';
-import { makeCamera, buildScene, drawWorld, drawDrone, drawOsd, drawRaceOsd } from '../sim/render.js';
+import { makeCamera, buildScene, drawWorld, drawDrone, drawOsd, drawRaceOsd, drawMatchOsd } from '../sim/render.js';
 import { createRace, updateRace, lapTime, nextGateBearing } from '../sim/race.js';
-import { soccerArena, containInArena } from '../sim/arena.js';
+import { soccerArena, containInArena, createMatch, updateMatch, teamSetup } from '../sim/arena.js';
 import { mountSticks } from './touch-sticks.js';
 import { fullWeight, designFor } from '../build.js';
 import { SIM_MEDIA } from '../data/media.js';
@@ -30,9 +30,15 @@ const KEYMAP = {
   KeyI: 'fwd', KeyK: 'back', KeyJ: 'left', KeyL: 'right',
 };
 
+let team = 'red';
+const arena0 = (model) => (model.rules ? soccerArena(model) : null);
+
 export function render(root, app) {
   destroy();
   const { model } = app;
+  // F9A-B：室內足球場、只有自穩／手動（FAI 禁止自動高度修正）、沒有風與競速門，改成比賽模式
+  const strict = !!model.soccerStrict;
+  const modes = strict ? FLIGHT_MODES.filter((m) => m.id !== 'althold') : FLIGHT_MODES;
   const ready = app.ready.fly;
   if (!ready.ok) {
     root.innerHTML = `<section class="panel sim-locked">
@@ -63,10 +69,11 @@ export function render(root, app) {
         <button class="btn ghost" data-act="reset">重置</button>
       </div>
       <div><span class="muted">飛行模式（H 切換）</span>
-        <div class="mode-row" id="modes">${FLIGHT_MODES.map((m) => `<button class="btn ghost" data-mode="${m.id}">${m.label}</button>`).join('')}</div></div>
+        <div class="mode-row" id="modes">${modes.map((m) => `<button class="btn ghost" data-mode="${m.id}">${m.label}</button>`).join('')}</div></div>
       <div class="btn-row wrap">
-        <button class="btn ghost" data-act="race">競速：<span id="racename">關</span></button>
-        <button class="btn ghost" data-act="wind">風：<span id="windname">關</span></button>
+        ${strict ? `<button class="btn ghost" data-act="match">比賽：<span id="matchname">關</span></button>
+        <button class="btn ghost" data-act="team">隊伍：<span id="teamname"></span></button>` : `<button class="btn ghost" data-act="race">競速：<span id="racename">關</span></button>
+        <button class="btn ghost" data-act="wind">風：<span id="windname">關</span></button>`}
         <button class="btn ghost" data-act="sticks">觸控搖桿：<span id="stickname"></span></button>
       </div>
       <label class="field"><span>油門 <strong id="thrval"></strong></span><input type="range" id="thr" min="0" max="100" step="1" /></label>
@@ -77,8 +84,9 @@ export function render(root, app) {
         <tr><td><kbd>空白</kbd></td><td>解鎖／上鎖</td></tr>
         <tr><td><kbd>X</kbd></td><td>油門歸零</td></tr>
         <tr><td><kbd>V</kbd>／<kbd>R</kbd></td><td>視角／重置</td></tr>
-        <tr><td><kbd>H</kbd></td><td>飛行模式：定高 → 自穩 → 手動</td></tr>
-        <tr><td><kbd>G</kbd>／<kbd>B</kbd></td><td>競速計圈／風</td></tr>
+        ${strict ? `<tr><td><kbd>H</kbd></td><td>飛行模式：自穩 ⇄ 手動（比賽禁止定高）</td></tr>
+        <tr><td><kbd>G</kbd>／<kbd>C</kbd></td><td>比賽開始／換隊伍</td></tr>` : `<tr><td><kbd>H</kbd></td><td>飛行模式：定高 → 自穩 → 手動</td></tr>
+        <tr><td><kbd>G</kbd>／<kbd>B</kbd></td><td>競速計圈／風</td></tr>`}
         ${model.vtol ? '<tr><td><kbd>T</kbd></td><td>多旋翼 ⇄ 固定翼轉換</td></tr>' : ''}
       </table>
       <div class="sim-tasks" id="simtasks" aria-live="polite"></div>
@@ -86,6 +94,7 @@ export function render(root, app) {
       <p class="hint" id="modehint"></p>
       ${model.wing ? `<p class="hint">固定翼：解鎖後油門推到 80% 以上沿跑道滑跑，速度超過約 ${Math.round(model.wing.stallSpeed * 3.6 * 1.2)} km/h 再拉桿（↓）起飛。搖桿是 FBWA 模式：放開自動改平；左右壓坡度轉彎。降落時收油門、以小角度下滑，接地下降率要低於 2.5 m/s。</p>` : ''}
       ${model.layout === 'heli' ? '<p class="hint">直升機：主旋翼改變螺距產生升力，尾旋翼抵消反扭力。操作方式與多旋翼相同（定高／自穩），但主旋翼較大、反應較慢。</p>' : ''}
+      ${strict ? `<p class="hint">F9A-B 比賽：你是前鋒，球籠 LED 亮<strong>對方隊伍的顏色</strong>。從己方底線的起飛區出發，整顆球（${model.rules.cageMm / 10} cm）要完全穿過對方球門圈（內徑 ${model.rules.ringInnerCm} cm，離圈心 ${((model.rules.ringInnerCm - model.rules.cageMm / 10) / 2).toFixed(0)} cm 內）才算進球；進球後要先飛回己方半場才能再得分。一局 3 分鐘。</p>` : ''}
       ${model.vtol ? '<p class="hint">VTOL：先定高爬升到 10 m 以上再按 T 轉換，空速超過失速速度 1.2 倍後升力馬達停轉。</p>' : ''}
       ${Object.values(SIM_MEDIA).map((m) => `<p class="sim-credit">${creditHtml(m, m.label ?? '素材')}</p>`).join('')}
     </aside>
@@ -96,7 +105,10 @@ export function render(root, app) {
   const scene = buildScene(model);
   const design = designFor(model, app.sel);
   const mass = fullWeight(model, app.sel);
-  let sim = createSim(model, design, mass);
+  let ts = arena0(model) ? teamSetup(arena0(model), team) : null;
+  const placeAtStart = (sm) => { if (strict && ts) { sm.pos = [...ts.start]; sm.yaw = ts.yaw; sm.ledColor = ts.led; } return sm; };
+  let sim = placeAtStart(createSim(model, design, mass, strict ? { flightMode: 'angle' } : {}));
+  let match = null;
   const gates = scene.filter((o) => o.type === 'gate' || o.type === 'ring');
   const arena = model.rules ? soccerArena(model) : null;
   let netMsg = false;
@@ -104,7 +116,7 @@ export function render(root, app) {
   const best = loadBest();
   let fpv = false;
   const keys = new Set();
-  const camState = { yaw: 0 };
+  const camState = { yaw: sim.yaw };
   let msgTimer;
 
   const say = (m) => {
@@ -151,16 +163,22 @@ export function render(root, app) {
   };
   const reset = () => {
     tr = { air: { althold: 0, angle: 0, acro: 0 }, windAir: 0, flown: 0, maxDist: 0, crashed: false };
-    sim = createSim(model, design, mass, { flightMode: flightModeOf(sim), wind: sim.wind.on, windSeed: Math.floor(Math.random() * 1000) });
+    sim = placeAtStart(createSim(model, design, mass, { flightMode: flightModeOf(sim), wind: sim.wind.on, windSeed: Math.floor(Math.random() * 1000) }));
     if (race) race = createRace(gates);
-    camState.yaw = 0; say('已重置'); refresh();
+    if (match) match = createMatch(arena, team);
+    camState.yaw = sim.yaw; say('已重置'); refresh();
   };
   const refresh = () => {
     const cur = flightModeOf(sim);
     root.querySelectorAll('[data-mode]').forEach((b) => { const on = b.dataset.mode === cur; b.classList.toggle('ghost', !on); b.setAttribute('aria-pressed', on); b.disabled = sim.mode !== 'hover'; });
     root.querySelector('#modehint').textContent = model.wing ? '固定翼 FBWA：搖桿控制坡度與爬升角，放開自動改平；油門直接控制馬達。' : FLIGHT_MODES.find((m) => m.id === cur).hint;
-    root.querySelector('#racename').textContent = race ? '開' : '關';
-    root.querySelector('#windname').textContent = sim.wind.on ? `${sim.wind.speed.toFixed(1)} m/s` : '關';
+    if (strict) {
+      root.querySelector('#matchname').textContent = match ? (match.over ? '結束' : '進行中') : '關';
+      root.querySelector('#teamname').textContent = `${ts.name}（燈色${ts.ledName}）`;
+    } else {
+      root.querySelector('#racename').textContent = race ? '開' : '關';
+      root.querySelector('#windname').textContent = sim.wind.on ? `${sim.wind.speed.toFixed(1)} m/s` : '關';
+    }
     root.querySelector('#stickname').textContent = sticksOn ? '開' : '關';
     sticks.setVisible(sticksOn);
     renderBoard();
@@ -169,6 +187,16 @@ export function render(root, app) {
   const logMode = () => { const m = flightModeOf(sim); if (m !== lastMode) { lastMode = m; app.log(`飛行模式：${FLIGHT_MODES.find((x) => x.id === m).osd}`); } };
   const renderBoard = () => {
     const el = root.querySelector('#raceboard');
+    if (strict) {
+      el.hidden = !match;
+      if (!match) return;
+      const t = Math.max(0, match.timeLeft);
+      el.innerHTML = `<h3>F9A-B 比賽（一局 ${match.setSec / 60} 分鐘）</h3>
+        <p class="muted">${match.name}：從己方起飛區出發，往${match.dir > 0 ? '藍隊' : '紅隊'}底線方向穿過對方球門圈（${match.dir > 0 ? '藍' : '紅'}色圈）。只有前鋒能得分；進球後要先回己方半場（過中線）。</p>
+        <div>進球：<strong>${match.score}</strong>　剩餘時間：<strong>${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}</strong>${match.posts ? `　擦框：${match.posts} 次` : ''}${match.needReturn ? '　<span class="bad">先回己方半場</span>' : ''}</div>
+        ${match.over ? `<p><strong>本局結束：進球 ${match.score}。</strong>一場比賽三局、先贏兩局者勝；局間約 2–3 分鐘可以換電池。</p>` : ''}`;
+      return;
+    }
     el.hidden = !race;
     if (!race) return;
     const b = best[model.id];
@@ -180,7 +208,20 @@ export function render(root, app) {
   const actions = {
     arm: () => { const m = arm(sim); say(m); app.log(m === '已解鎖' ? `ARMED（${FLIGHT_MODES.find((x) => x.id === flightModeOf(sim)).osd}）` : m === '已上鎖' ? 'DISARMED' : `解鎖被拒：${m}`, m === '已解鎖' || m === '已上鎖' ? '' : 'bad'); },
     view: () => { fpv = !fpv; root.querySelector('#viewname').textContent = fpv ? 'FPV 第一人稱' : '第三人稱'; },
-    mode: () => { say(cycleFlightMode(sim)); logMode(); refresh(); },
+    mode: () => { say(strict ? setFlightMode(sim, flightModeOf(sim) === 'angle' ? 'acro' : 'angle') : cycleFlightMode(sim)); logMode(); refresh(); },
+    match: () => {
+      match = match ? null : createMatch(arena, team);
+      if (match) { sim = placeAtStart(createSim(model, design, mass, { flightMode: flightModeOf(sim) })); camState.yaw = sim.yaw; }
+      say(match ? `比賽開始：${match.name}，攻對方球門` : '比賽關閉'); app.log(match ? `比賽開始（${match.name}）` : '比賽結束'); refresh();
+    },
+    team: () => {
+      team = team === 'red' ? 'blue' : 'red';
+      ts = teamSetup(arena, team);
+      if (match) match = createMatch(arena, team);
+      if (!sim.armed) { sim = placeAtStart(createSim(model, design, mass, { flightMode: flightModeOf(sim) })); camState.yaw = sim.yaw; }
+      else sim.ledColor = ts.led;
+      say(`換成${ts.name}：燈色${ts.ledName}`); refresh();
+    },
     race: () => {
       race = race ? null : createRace(gates);
       say(race ? '競速開始：先穿過亮綠色的門' : '競速關閉'); app.log(race ? '競速模式開啟' : '競速模式關閉'); refresh();
@@ -212,7 +253,8 @@ export function render(root, app) {
     if (!down || e.repeat) return;
     // 焦點在按鈕上時，空白鍵交給按鈕本身，避免「按鈕＋解鎖」重複觸發
     if (e.code === 'Space' && e.target.closest?.('button, a, select')) return;
-    const map = { Space: 'arm', KeyV: 'view', KeyH: 'mode', KeyR: 'reset', KeyX: 'cut', KeyT: 'trans', KeyG: 'race', KeyB: 'wind' };
+    const map = strict ? { Space: 'arm', KeyV: 'view', KeyH: 'mode', KeyR: 'reset', KeyX: 'cut', KeyG: 'match', KeyC: 'team' }
+      : { Space: 'arm', KeyV: 'view', KeyH: 'mode', KeyR: 'reset', KeyX: 'cut', KeyT: 'trans', KeyG: 'race', KeyB: 'wind' };
     if (map[e.code] && (map[e.code] !== 'trans' || model.vtol)) { e.preventDefault(); actions[map[e.code]](); }
   };
   const kd = (e) => onKey(e, true), ku = (e) => onKey(e, false);
@@ -288,6 +330,15 @@ export function render(root, app) {
       acc -= DT;
       if (wasMode !== sim.mode) { refresh(); app.log(`VTOL 模式：${sim.mode === 'fw' ? '固定翼巡航' : sim.mode === 'transition' ? '轉換中' : '多旋翼'}`); }
       track(DT);
+      if (match && sim.armed && !sim.crashed) {
+        const ev = updateMatch(match, prev, sim.pos, model.rules.cageMm / 2000, DT);
+        if (ev) {
+          say(ev);
+          if (/^進球！/.test(ev)) { app.log(`比賽：${ev}`, 'good'); app.task('goal'); if (match.score >= 3) app.task('goal3'); }
+          if (/本局結束/.test(ev)) app.log(ev);
+          renderBoard(); refresh();
+        }
+      }
       if (race && sim.armed) {
         const ev = updateRace(race, prev, sim.pos, sim.time);
         if (ev) {
@@ -310,7 +361,8 @@ export function render(root, app) {
       cam = makeCamera([sim.pos[0], sim.pos[1] + 0.05, sim.pos[2]], sim.yaw, sim.pitch - tilt, sim.roll, 110, w, h);
     } else {
       const size = Math.max(0.15, model.wheelbase / 1000);
-      const dist = 1.2 + size * 5, height = 0.4 + size * 3.2;
+      // F9A-B：鏡頭貼近（球場只有 6 × 3 m，鏡頭不要跑到圍網外）
+      const dist = strict ? 0.75 : 1.2 + size * 5, height = strict ? 0.35 : 0.4 + size * 3.2;
       let dy = sim.yaw - camState.yaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       camState.yaw += dy * Math.min(1, dtReal * 3);
@@ -319,10 +371,11 @@ export function render(root, app) {
       const pitch = Math.atan2(cpos[1] - sim.pos[1], dist) * 0.8;
       cam = makeCamera(cpos, camState.yaw, pitch, 0, 70, w, h);
     }
-    drawWorld(ctx, cam, scene, sim, { terrain: model.id === 'agri' ? 'crop' : 'grass', nextGate: race ? gates[race.next] : null });
+    drawWorld(ctx, cam, scene, sim, { terrain: strict ? 'indoor' : model.id === 'agri' ? 'crop' : 'grass', nextGate: race ? gates[race.next] : null });
     if (!fpv) drawDrone(ctx, cam, sim);
     drawOsd(ctx, w, h, sim, fpv, fpv ? cam : null);
     if (race) drawRaceOsd(ctx, w, h, race, { lapTime: lapTime(race, sim.time), next: nextGateBearing(race, sim.pos, sim.yaw) });
+    if (match) drawMatchOsd(ctx, w, h, { ...match, teamName: match.name });
     if (sticksOn) sticks.sync();
     drawInst(simInstrumentValues(sim), dtReal);
 
@@ -331,6 +384,7 @@ export function render(root, app) {
       teleT = 0;
       if (document.activeElement !== thr) thr.value = Math.round(sim.throttle.value * 100);
       drawTasks();
+      if (match && !match.over) renderBoard();
       root.querySelector('#thrval').textContent = `${Math.round(sim.throttle.value * 100)}%`;
       const t = sim.telemetry;
       root.querySelector('#tele').innerHTML = `

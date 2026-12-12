@@ -42,6 +42,7 @@ export function unitPrice(model, part, sel) {
   const r = resolveSelection(sel);
   const override = BY_MODEL[model.id]?.[part.id] ?? (part.cat === 'payload' ? PAYLOAD[part.id] : undefined);
   if (override != null) return override;
+  if (part.price != null) return part.price; // 零件自帶價格（例如 F9A-B 的上下半球籠）
   if (part.id === 'motors') return motorPrice(r.motor);
   if (part.id === 'props') return propPrice(r.prop);
   if (part.id === 'battery') return batteryPrice(r.battery);
@@ -75,6 +76,7 @@ export function unitPrice(model, part, sel) {
 export const COST_GROUPS = { power: '動力（馬達、槳、電調、電池、配電／電源模組）', avionics: '電子（飛控、接收、影像、定位）', frame: '機構', payload: '酬載與任務設備' };
 
 function groupOf(part) {
+  if (part.costGroup) return part.costGroup; // 零件自帶分類（例如 F9A-B 球籠歸「機構」）
   if (['motor', 'prop', 'esc', 'battery', 'pdb'].includes(part.cat)) return 'power';
   if (part.cat === 'frame') return 'frame';
   if (part.cat === 'payload') return 'payload';

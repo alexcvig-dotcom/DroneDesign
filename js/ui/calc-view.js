@@ -1,6 +1,6 @@
 import { MOTORS, PROPS, BATTERIES, CHEMISTRY } from '../data/catalog.js';
-import { operatingPoint, formatMass, formatMinutes } from '../physics.js';
-import { partWeight, partQty, propFit, cleanCustom, CUSTOM_LIMITS } from '../build.js';
+import { operatingPoint, formatMass, formatMinutes, formatPartMass } from '../physics.js';
+import { partWeight, partQty, propFit, cleanCustom, CUSTOM_LIMITS, MATCH_FACTOR, SET_MIN } from '../build.js';
 import { costBreakdown, formatNT } from '../cost.js';
 
 export function render(root, app) {
@@ -15,18 +15,55 @@ export function render(root, app) {
   <section class="panel" id="cost"></section>`;
   root.addEventListener('change', (e) => {
     const c = e.target.dataset.custom;
+    if (c && app.model.soccerStrict) return; // 已在 input 事件即時處理
     if (c) { app.setSel({ [c]: cleanCustom(c, e.target.value) }); return draw(root, app); }
     const k = e.target.dataset.sel;
     if (!k) return;
     app.setSel({ [k]: e.target.value });
     draw(root, app);
   });
+  // F9A-B：自訂參數邊打邊算，超出範圍立刻提示（其他機型維持離開欄位才更新）
+  if (app.model.soccerStrict) {
+    let t = 0;
+    root.addEventListener('input', (e) => {
+      const c = e.target.dataset.custom;
+      if (!c) return;
+      const msg = customError(c, e.target.value);
+      const hint = root.querySelector(`[data-err="${c}"]`);
+      if (hint) hint.textContent = msg;
+      e.target.classList.toggle('invalid', !!msg);
+      if (msg) return;
+      clearTimeout(t);
+      t = setTimeout(() => { app.setSel({ [c]: cleanCustom(c, e.target.value) }); drawKeepFocus(root, app, c); }, 250);
+    });
+  }
   root.addEventListener('click', (e) => {
     if (e.target.closest('[data-act="custom-reset"]')) { app.setSel({ payload: null, kv: null, c: null }); draw(root, app); }
   });
   root.addEventListener('pointermove', (e) => curveHover(e, root, app));
   root.addEventListener('pointerleave', () => { const t = root.querySelector('#ctip'); if (t) t.setAttribute('visibility', 'hidden'); }, true);
   draw(root, app);
+}
+
+/** 自訂參數的錯誤提示（空白＝用型錄值，不算錯）。 */
+export function customError(key, raw) {
+  if (raw === '' || raw == null) return '';
+  const v = Number(raw);
+  const [lo, hi] = CUSTOM_LIMITS[key];
+  const name = { payload: '酬載', kv: 'KV', c: 'C 數' }[key];
+  if (!Number.isFinite(v)) return `${name}要填數字`;
+  if (key === 'payload' ? v < 0 : v <= 0) return `${name}必須大於 0（留白＝用型錄值）`;
+  if (v < lo || v > hi) return `${name}超出合理範圍 ${lo}–${hi}`;
+  return '';
+}
+
+/** 重畫後把游標放回原本的輸入框（即時更新時不打斷輸入）。 */
+function drawKeepFocus(root, app, key) {
+  const el = root.querySelector(`[data-custom="${key}"]`);
+  const pos = el?.selectionStart;
+  draw(root, app);
+  const n = root.querySelector(`[data-custom="${key}"]`);
+  if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch { /* number 輸入框不支援 */ } }
 }
 
 function select(kind, label, ids, catalog, value, desc, note = () => '') {
@@ -71,6 +108,8 @@ function draw(root, app) {
   const { design } = r;
   const b = design.battery;
   const chem = CHEMISTRY[b.chem];
+  const strict = !!model.soccerStrict;
+  const errSpan = (k) => (strict ? `<small class="field-err" data-err="${k}" aria-live="polite"></small>` : '');
 
   root.querySelector('#inputs').innerHTML = `
     <div class="panel-head"><h3>動力組合</h3></div>
@@ -79,14 +118,14 @@ function draw(root, app) {
     ${select('prop', '螺旋槳', model.options.prop, PROPS, sel.prop, `${design.prop.blades} 葉，螺距／直徑 ${(design.prop.p / design.prop.d).toFixed(2)}${r.checks.prop.ok ? '' : '　<b class="bad">⚠ 超過機架槳徑上限</b>'}`, (id) => (propFit(model, PROPS[id]).ok ? '' : '（⚠ 不相容：槳太大）'))}
     <fieldset class="custom">
       <legend>自訂參數（留白＝用型錄值）</legend>
-      <label class="field mini"><span>酬載重量（g）</span><input type="number" inputmode="numeric" min="0" max="${CUSTOM_LIMITS.payload[1]}" step="10" data-custom="payload" value="${sel.payload || ''}" placeholder="0" /></label>
-      <label class="field mini"><span>馬達 KV</span><input type="number" inputmode="numeric" min="${CUSTOM_LIMITS.kv[0]}" max="${CUSTOM_LIMITS.kv[1]}" step="10" data-custom="kv" value="${sel.kv ?? ''}" placeholder="${MOTORS[sel.motor].kv}" /></label>
-      <label class="field mini"><span>電池 C 數</span><input type="number" inputmode="numeric" min="${CUSTOM_LIMITS.c[0]}" max="${CUSTOM_LIMITS.c[1]}" step="1" data-custom="c" value="${sel.c ?? ''}" placeholder="${BATTERIES[sel.battery].C}" /></label>
+      <label class="field mini"><span>酬載重量（g）</span><input type="number" inputmode="numeric" min="0" max="${CUSTOM_LIMITS.payload[1]}" step="10" data-custom="payload" value="${sel.payload || ''}" placeholder="0" />${errSpan('payload')}</label>
+      <label class="field mini"><span>馬達 KV</span><input type="number" inputmode="numeric" min="${CUSTOM_LIMITS.kv[0]}" max="${CUSTOM_LIMITS.kv[1]}" step="10" data-custom="kv" value="${sel.kv ?? ''}" placeholder="${MOTORS[sel.motor].kv}" />${errSpan('kv')}</label>
+      <label class="field mini"><span>電池 C 數</span><input type="number" inputmode="numeric" min="${CUSTOM_LIMITS.c[0]}" max="${CUSTOM_LIMITS.c[1]}" step="1" data-custom="c" value="${sel.c ?? ''}" placeholder="${BATTERIES[sel.battery].C}" />${errSpan('c')}</label>
       ${sel.payload || sel.kv || sel.c ? '<button class="btn small ghost" data-act="custom-reset">還原型錄值</button>' : ''}
       <small>例：加掛 200 g 相機看懸停時間少多少；KV 提高，轉速與電流一起變大；C 數太低，滿油門電池撐不住。</small>
     </fieldset>
     <div class="fixed-spec"><span>電調</span><strong>${model.esc.name}</strong><small>單路額定 ${model.esc.ratingA} A（共 ${model.motorCount} 路，每顆馬達各自一路，額定不能相加）</small></div>
-    <p class="hint">變更會同步到上方統計、接線圖、韌體 CLI 與模擬器。</p>`;
+    <p class="hint">${strict ? '選單與自訂參數邊改邊算（不用離開欄位），' : ''}變更會同步到上方統計、接線圖、韌體 CLI 與模擬器。</p>`;
 
   const stat = (label, value, cls = '') => `<div class="kpi ${cls}"><span>${label}</span><strong>${value}</strong></div>`;
   const twCls = r.tw < model.minTw ? 'bad' : 'good';
@@ -101,8 +140,12 @@ function draw(root, app) {
       ${stat('失速速度', `${r.wing.stallSpeed.toFixed(1)} m/s<small>約 ${(r.wing.stallSpeed * 3.6).toFixed(0)} km/h；起飛需超過此速度</small>`)}
       ${stat('巡航電流', `${r.cruise.amps.toFixed(1)} A<small>${model.wing.cruiseSpeed} m/s 平飛約 ${r.cruise.powerW.toFixed(0)} W</small>`)}` : `
       ${stat('懸停油門', r.hover ? `${(r.hover.throttle * 100).toFixed(0)}%<small>電池 60% 時${r.hoverFull ? `；滿電 ${(r.hoverFull.throttle * 100).toFixed(0)}%` : ''}</small>` : '無法懸停', r.hover && r.hover.throttle < 0.6 ? '' : 'bad')}
-      ${stat('懸停電流', r.hover ? `${r.hover.batteryA.toFixed(1)} A` : '—')}
-      ${stat('懸停時間', formatMinutes(r.flightMin))}`}
+      ${strict
+    ? stat('懸停電流', r.hover ? `${r.hover.batteryA.toFixed(2)} A<small>${model.motorCount} × ${((r.hover.batteryA - model.avionicsA) / model.motorCount).toFixed(2)} A 馬達＋${model.avionicsA.toFixed(1)} A 航電與 LED（電池 60% 時）</small>` : '—')
+    : stat('懸停電流', r.hover ? `${r.hover.batteryA.toFixed(1)} A` : '—')}
+      ${stat(strict ? '懸停時間（理想）' : '懸停時間', formatMinutes(r.flightMin))}
+      ${strict && r.match ? stat('比賽強度可飛', `${formatMinutes(r.match.minutes)}<small>約懸停電流 × ${MATCH_FACTOR}（${r.match.amps.toFixed(1)} A）；一局 ${SET_MIN} 分鐘，${r.match.enough ? `夠撐一局（每局換一顆電池，一場三局要 3 顆）` : '撐不完一局'}</small>`, r.match.enough ? 'good' : 'bad') : ''}
+      ${strict && r.envelope ? stat('槳尖包絡', `${r.envelope.envelopeMm.toFixed(1)} mm<small>球籠內徑 ${r.envelope.innerMm} mm，每側餘裕 ${r.envelope.marginMm.toFixed(1)} mm</small>`, r.envelope.ok ? 'good' : 'bad') : ''}`}
       ${stat('滿油門電流', `${r.full.batteryA.toFixed(1)} A<small>${model.motorCount} × ${r.full.motorA.toFixed(1)} A 馬達＋${(r.full.batteryA - r.full.motorA * model.motorCount).toFixed(1)} A 航電</small>`)}
       ${stat('滿油門電壓下降', `${r.full.sag.toFixed(2)} V`)}
       ${r.cruise ? stat(model.wing ? '巡航時間' : '固定翼巡航時間', formatMinutes(r.cruise.minutes), 'good') : ''}
@@ -112,8 +155,9 @@ function draw(root, app) {
     ${bar('電池放電（C 值）', r.full.batteryA, r.battMaxA, 'A', `${b.mAh}mAh × ${b.C}C = ${r.battMaxA.toFixed(0)} A 可持續輸出。`, `${b.mAh}mAh × ${b.C}C 只能提供 ${r.battMaxA.toFixed(0)} A，電池會過熱與嚴重壓降。`)}
     ${floorBar('滿油門每芯電壓', r.checks.vcell.value, r.checks.vcell.limit, chem.full, 'V', `每芯 ${r.checks.vcell.value.toFixed(2)} V，高於 ${r.checks.vcell.limit.toFixed(1)} V 安全門檻。`, `⚠ 每芯只剩 ${r.checks.vcell.value.toFixed(2)} V，低於 ${r.checks.vcell.limit.toFixed(1)} V 安全門檻，電池會過度放電！`)}
     ${bar('馬達電流（單顆）', r.full.motorA, design.motor.maxA, 'A', '在馬達額定內。', '超過馬達最大電流，會過熱。')}
-    ${r.rules ? `<div class="rules"><h4>${model.rules.cls} 比賽規則檢查（FAI CIAM F9 2026）</h4><table class="table"><tbody>${r.rules.map((c) => `<tr class="${c.ok ? '' : 'bad'}"><td>${c.ok ? '✓' : '✗'} ${c.label}</td><td>${c.value}</td><td class="muted">上限 ${c.limit}</td></tr>`).join('')}</tbody></table><p class="hint">球場 ${model.rules.arena}；球門圈內徑 ${model.rules.ringInnerCm} cm、外徑 ${model.rules.ringOuterCm} cm。每隊 3–5 架，只有前鋒穿過對方球門圈才算得分；一場三局、每局 3 分鐘，先贏兩局者勝。</p></div>` : ''}
-    ${r.warnings.length ? `<ul class="warnings">${r.warnings.map((w) => `<li>${w.text}</li>`).join('')}</ul>` : ''}
+    ${r.rules && strict ? strictRulesHtml(model, r) : ''}
+    ${r.rules && !strict ? `<div class="rules"><h4>${model.rules.cls} 比賽規則檢查（FAI CIAM F9 2026）</h4><table class="table"><tbody>${r.rules.map((c) => `<tr class="${c.ok ? '' : 'bad'}"><td>${c.ok ? '✓' : '✗'} ${c.label}</td><td>${c.value}</td><td class="muted">上限 ${c.limit}</td></tr>`).join('')}</tbody></table><p class="hint">球場 ${model.rules.arena}；球門圈內徑 ${model.rules.ringInnerCm} cm、外徑 ${model.rules.ringOuterCm} cm。每隊 3–5 架，只有前鋒穿過對方球門圈才算得分；一場三局、每局 3 分鐘，先贏兩局者勝。</p></div>` : ''}
+    ${r.warnings.length ? `<ul class="warnings">${r.warnings.map((w) => `<li class="${w.advisory ? 'advisory' : ''}">${w.text}</li>`).join('')}</ul>` : ''}
     <p class="assume">估算假設：${model.wing ? `可用電量 80%、無風、以 ${model.wing.cruiseSpeed} m/s 平飛巡航` : '可用電量 80%、無風、純懸停（不含爬升與機動）'}、海平面 15 °C 空氣密度。${model.wing ? '巡航' : '懸停'}時間是理想值，實際飛行通常再少 20–40%。</p>
     ${model.wing ? `<p class="hint">固定翼靠機翼產生升力，推力只需克服阻力：平飛時需要的推力約為重量 ÷ 升阻比（${model.wing.liftToDrag}），所以推重比小於 1 也能飛。推重比越高，滑跑越短、爬升越快。</p>` : ''}
     ${model.layout === 'heli' ? `<p class="hint">直升機的主馬達經 11.5:1 齒輪減速帶動主旋翼，馬達選單中的「主軸等效 KV」已換算齒比。尾旋翼與高轉速主旋翼的阻力約吃掉四成功率，所以推力已乘上 ${Math.round(model.thrustEff * 100)}% 效率。</p>` : ''}
@@ -138,8 +182,8 @@ function draw(root, app) {
   parts.sort((a, b2) => b2.w - a.w);
   const total = r.auw;
   root.querySelector('#weights').innerHTML = `
-    <div class="panel-head"><h3>重量分佈</h3><strong>${formatMass(total)}</strong></div>
-    <ul class="weights">${parts.map(({ p, w }) => `<li><span>${p.name}${partQty(model, p) > 1 ? ` ×${partQty(model, p)}` : ''}</span><span class="wbar"><i style="width:${(w / total) * 100}%"></i></span><strong>${formatMass(w)}</strong></li>`).join('')}</ul>`;
+    <div class="panel-head"><h3>重量分佈</h3><strong>${formatPartMass(model, total)}</strong></div>
+    <ul class="weights">${parts.map(({ p, w }) => `<li><span>${p.name}${partQty(model, p) > 1 ? ` ×${partQty(model, p)}` : ''}</span><span class="wbar"><i style="width:${(w / total) * 100}%"></i></span><strong>${formatPartMass(model, w)}</strong></li>`).join('')}</ul>`;
 
   const c = costBreakdown(model, sel);
   root.querySelector('#cost').innerHTML = `
@@ -154,6 +198,15 @@ function draw(root, app) {
       </tbody></table>
     </div>
     <p class="hint">教學用參考價（新台幣），依規格粗估，不含遙控器、眼鏡、充電器與運費。換電池、馬達或螺旋槳後會即時更新。</p>`;
+}
+
+/** F9A-B 規則表：目前值／FAI 規則兩欄，下限與上限都寫明符號；場地與球門列為參考資訊。 */
+function strictRulesHtml(model, r) {
+  const R = model.rules;
+  const row = (c) => `<tr class="${c.ok ? '' : 'bad'} ${c.info ? 'info' : ''}"><td data-label="檢查項目">${c.info ? 'ℹ' : c.ok ? '✓' : '✗'} ${c.label}</td><td data-label="目前">${c.value}</td><td data-label="FAI 規則" class="muted">${c.limit}</td></tr>`;
+  return `<div class="rules strict-rules"><h4>${R.cls} 比賽規則檢查（FAI CIAM F9 2026 B.1–B.3）</h4>
+    <table class="table stack"><thead><tr><th>檢查項目</th><th>目前</th><th>FAI 規則</th></tr></thead><tbody>${r.rules.map(row).join('')}</tbody></table>
+    <p class="hint">✓／✗ 是本機的檢查結果，ℹ 是場地與球門的參考規格（FAI 標為建議尺寸）。每隊 3–5 架，只有前鋒穿過對方球門圈才算得分；一場三局、每局 3 分鐘，先贏兩局者勝。</p></div>`;
 }
 
 /** 推力曲線取樣（滿電，0–100% 油門）。 */

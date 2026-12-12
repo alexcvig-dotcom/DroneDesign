@@ -269,11 +269,13 @@ export function buildDrone(model, sel) {
     (model.layout === 'plane' ? buildPlane : buildHeli)(add, sel);
     return { root, parts };
   }
-  const R = model.layout === 'quadplane' ? 95 : 105;
+  // F9A-B：馬達位置與槳徑依實際尺寸換算到球籠（3D 球籠半徑 168 單位 = 100 mm），看得出槳尖離籠壁多近
+  const strictScale = model.soccerStrict ? 168 / (model.rules.cageMm / 2) : 0;
+  const R = strictScale ? (model.wheelbase / 2) * strictScale : model.layout === 'quadplane' ? 95 : 105;
   const motors = motorPositions(model, R).map((m) => ({ ...m, z: m.y, lvl: m.level === 'bottom' ? -1 : m.level === 'top' ? 1 : 0 }));
   const upper = motors.filter((m) => m.lvl >= 0);
   const prop = PROPS[sel?.prop ?? model.defaults.prop];
-  const propR = model.layout === 'hex6x' ? 50 : model.layout === 'x8coax' ? 58 : model.layout === 'quadplane' ? 46 : DUCTED.has(model.id) ? 42 : 56;
+  const propR = strictScale ? ((prop?.d ?? 3) * 25.4 / 2) * strictScale * 0.97 : model.layout === 'hex6x' ? 50 : model.layout === 'x8coax' ? 58 : model.layout === 'quadplane' ? 46 : DUCTED.has(model.id) ? 42 : 56;
   const frameMat = big || model.id === 'trainer' ? 'white' : 'carbon';
   const body = big ? 44 : 30;
   const radial = (m, k, up = 0) => { const l = Math.hypot(m.x, m.z) || 1; return [(m.x / l) * k, up, (m.z / l) * k]; };
@@ -309,7 +311,7 @@ export function buildDrone(model, sel) {
 
   // 馬達（含 X8 下層倒裝）
   for (const m of motors) {
-    const r = big ? 13 : model.wheelbase < 120 ? 7 : 10;
+    const r = big ? 13 : (model.wheelbase < 120 && !model.soccerStrict) ? 7 : 10;
     const flip = m.lvl < 0 ? -1 : 1;
     const g = motorMesh(r, flip);
     g.position.set(m.x, m.lvl < 0 ? -4 : 2, m.z);
@@ -320,7 +322,7 @@ export function buildDrone(model, sel) {
   const blades = prop?.blades ?? 2;
   const propMat = big ? 'propDark' : 'prop';
   for (const m of motors) {
-    const r = big ? 13 : model.wheelbase < 120 ? 7 : 10;
+    const r = big ? 13 : (model.wheelbase < 120 && !model.soccerStrict) ? 7 : 10;
     const flip = m.lvl < 0 ? -1 : 1;
     const g = new THREE.Group();
     for (let i = 0; i < blades; i++) {
@@ -353,7 +355,7 @@ export function buildDrone(model, sel) {
   if (exists('antenna')) { const a = parts.get('antenna').pieces[0].obj; a.children[1].position.set(14, 41, 48); }
   if (exists('cam')) {
     const cam = group(box(20, 18, 16, 'chip', 0, 0, 0), cyl(6, 8, 'lens', 0, 0, -11).rotateX(Math.PI / 2));
-    cam.position.set(0, 14, model.wheelbase < 120 ? -26 : -46); cam.rotation.x = 0.35;
+    cam.position.set(0, 14, (model.wheelbase < 120 && !model.soccerStrict) ? -26 : -46); cam.rotation.x = 0.35;
     add('cam', cam, [0, 20, -70]);
   }
   if (exists('canopy')) { const c = mesh(new THREE.SphereGeometry(26, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), 'orange'); c.scale.set(0.8, 0.7, 1.3); c.position.set(0, 4, -4); c.material.transparent = true; c.material.opacity = 0.9; add('canopy', c, [0, 110, 0]); }
@@ -371,7 +373,7 @@ export function buildDrone(model, sel) {
 
   // 電池
   if (exists('battery')) {
-    const tiny = model.wheelbase < 120;
+    const tiny = (model.wheelbase < 120 && !model.soccerStrict);
     const b = batteryMesh(tiny ? 14 : 36, tiny ? 8 : 22, tiny ? 30 : 58, sel);
     b.position.set(0, model.id === 'crazyflie' ? 6 : tiny ? -8 : big ? -24 : 44, 0);
     add('battery', b, [0, model.id === 'crazyflie' ? 70 : tiny || big ? -80 : soccer ? 150 : 105, 0]);
@@ -412,7 +414,7 @@ export function buildDrone(model, sel) {
       return g;
     };
     add('cage', half(1), [0, 230, 0]);
-    add('cage', half(-1), [0, -230, 0]);
+    add(exists('cagelow') ? 'cagelow' : 'cage', half(-1), [0, -230, 0]);
   }
 
   // 機頭箭頭（不屬於零件）
@@ -570,7 +572,10 @@ export function mountBuild3D(container, { onPick } = {}) {
     if (!current) return;
     for (const [id, p] of current.parts) {
       const on = state.installed.has(id), hl = state.focus === id;
+      // F9A-B：螺旋槳未安裝時完全隱藏（通電檢查要拆槳，避免看起來像已裝上）
+      const hideGhost = current.strict && !on && !hl && id === 'props';
       for (const { obj } of p.pieces) {
+        obj.visible = !hideGhost;
         obj.traverse((o) => {
           if (!o.isMesh) return;
           const base = o.userData.base;
@@ -601,6 +606,7 @@ export function mountBuild3D(container, { onPick } = {}) {
     const out = [];
     const items = [];
     for (const [id, p] of current.parts) {
+      if (current.strict && id === 'props' && !state.installed.has(id) && state.focus !== id) continue; // 隱藏的槳不標
       // 球籠等多塊零件：標在第一塊（上半球）上
       const box3 = new THREE.Box3().expandByObject(p.pieces[0].obj);
       box3.getCenter(v);
@@ -613,6 +619,16 @@ export function mountBuild3D(container, { onPick } = {}) {
     const placed = [];
     for (const it of items) {
       const half = it.name.length * 6.5 + 10;
+      if (current.strict) {
+        // 反覆檢查直到不和任何已放好的標籤重疊（每次往下推一格）
+        it.half = half * 1.1;
+        for (let guard = 0, moved = true; moved && guard < 40; guard++) {
+          moved = false;
+          for (const q of placed) if (Math.abs(q.x - it.x) < it.half + q.half && Math.abs(q.y - it.y) < 24) { it.y = q.y + 24; moved = true; }
+        }
+        placed.push(it);
+        continue;
+      }
       for (const q of placed) if (Math.abs(q.x - it.x) < half + q.half && Math.abs(q.y - it.y) < 22) it.y = q.y + 22;
       it.half = half;
       placed.push(it);
@@ -678,7 +694,7 @@ export function mountBuild3D(container, { onPick } = {}) {
     ray.setFromCamera(ndc, camera);
     const hits = ray.intersectObject(current.root, true).filter((h) => h.object.isMesh && h.object.userData.partId);
     // 球籠是外殼：若射線也打到內部零件，優先選內部（除非只打到籠子）
-    const inner = hits.find((h) => h.object.userData.partId !== 'cage');
+    const inner = hits.find((h) => h.object.userData.partId !== 'cage' && h.object.userData.partId !== 'cagelow');
     return (inner ?? hits[0])?.object.userData.partId ?? null;
   };
   let lastHover = null;
@@ -695,7 +711,7 @@ export function mountBuild3D(container, { onPick } = {}) {
       if (current?.key === key) return;
       if (current) { scene.remove(current.root); disposeTree(current.root); }
       if (shadow) scene.remove(shadow);
-      current = { ...buildDrone(model, sel), key };
+      current = { ...buildDrone(model, sel), key, strict: !!model.soccerStrict };
       scene.add(current.root);
       // 機體置中（直升機尾管、固定翼機身前後不對稱）
       const c0 = new THREE.Box3().setFromObject(current.root).getCenter(new THREE.Vector3());

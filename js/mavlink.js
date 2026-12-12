@@ -225,6 +225,16 @@ export function parseHex(text) {
   return { bytes: Uint8Array.from(pieces.map((p) => parseInt(p, 16))), error: odd ? '十六進位字元數為奇數，最後半個位元組被當成 0x0?' : null };
 }
 
+/**
+ * 輸入檢查（不改變 parseHex 的寬鬆解析）：找出不是十六進位、空白、逗號或 0x 前綴的字元。
+ * 回傳 { ok, bad: 前幾個不合法字元, count }。
+ */
+export function validateHexInput(text) {
+  const rest = String(text).replace(/0x/gi, '').replace(/[0-9a-f\s,;:\-]/gi, '');
+  const bad = [...new Set(rest)].slice(0, 6);
+  return { ok: rest.length === 0, bad, count: rest.length };
+}
+
 export const toHex = (bytes, sep = ' ') => [...bytes].map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(sep);
 
 /* ---------- 酬載編解碼 ---------- */

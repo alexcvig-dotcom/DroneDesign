@@ -1,4 +1,4 @@
-import { parseHex, parseStream, toHex, EXAMPLES, MESSAGES } from '../mavlink.js';
+import { parseHex, parseStream, toHex, EXAMPLES, MESSAGES, validateHexInput } from '../mavlink.js';
 import { mountInstruments, instrumentValues, demoValues } from './instruments.js';
 import { LinkMonitor, SerialLink, BAUD_RATES, serialSupport, armedLabel, STREAM_REQUEST } from '../mavlink-link.js';
 
@@ -162,7 +162,10 @@ let destroyTimer = () => {};
 export function destroy() { destroyTimer(); redraw = () => {}; }
 
 export function render(root, app) {
-  root.innerHTML = `${linkPanel()}
+  const strict = !!app.model.soccerStrict;
+  root.innerHTML = `${strict ? `<section class="panel mav-notice"><h3>這台 ${app.model.short} 不使用 MAVLink</h3>
+    <p>F9A-B 用 <strong>Betaflight 飛控＋ELRS 接收機</strong>：遙控指令走 <strong>CRSF</strong>（接收機 → 飛控 UART1），電腦設定走 <strong>MSP</strong>（Betaflight Configurator 經 USB）。比賽中沒有數傳，也禁止自動定位，所以用不到 MAVLink 地面站。</p>
+    <p class="hint">下面是通用的 MAVLink 教學（ArduPilot／PX4 機型才會用到，例如本站的 450 教學機、農業六軸）。儀表的示範動畫已改成室內球場的高度範圍（0–3 m）。</p></section>` : ''}${linkPanel()}
   <section class="panel">
     <div class="panel-head"><h3>飛航儀表</h3>
       <div class="btn-row"><span id="inst-src" class="badge"></span>
@@ -209,7 +212,18 @@ MAVLink 2 會把酬載尾端的 0x00 截掉，接收端要補回。</pre>
   const run = () => {
     lastInput = input.value;
     const { bytes, error } = parseHex(input.value);
-    root.querySelector('#mav-err').textContent = error ?? (bytes.length ? `${bytes.length} bytes` : '');
+    const errEl = root.querySelector('#mav-err');
+    if (strict) {
+      // 錯誤要醒目：不合法字元、奇數字元都用紅色警告，並標示輸入框
+      const v = validateHexInput(input.value);
+      const msgs = [];
+      if (!v.ok) msgs.push(`有 ${v.count} 個不是十六進位的字元（${v.bad.map((c) => `「${esc(c)}」`).join('')}），已略過；只接受 0–9、A–F、空白、逗號與 0x。`);
+      if (error) msgs.push(error);
+      errEl.className = msgs.length ? 'mav-warn' : 'hint';
+      errEl.innerHTML = msgs.length ? `⚠ ${msgs.join('<br>⚠ ')}` : bytes.length ? `${bytes.length} bytes` : '';
+      input.classList.toggle('invalid', msgs.length > 0);
+      input.setAttribute('aria-invalid', msgs.length > 0);
+    } else errEl.textContent = error ?? (bytes.length ? `${bytes.length} bytes` : '');
     if (!bytes.length) {
       out.innerHTML = '<div class="panel"><p class="hint">貼上封包或點左邊的範例開始。每個位元組滑鼠移上去可看它屬於哪個欄位。</p></div>';
       root.querySelector('#mav-count').textContent = '';
@@ -221,7 +235,7 @@ MAVLink 2 會把酬載尾端的 0x00 截掉，接收端要補回。</pre>
     const ok = packets.filter((p) => !p.truncated && (p.crc.ok || !p.msg)).length;
     root.querySelector('#mav-count').textContent = `${packets.length} 個封包・${ok} 個通過`;
     out.innerHTML = [
-      packets.length ? '' : '<div class="panel"><p class="mav-warn">找不到 0xFE 或 0xFD 起始字元，這段資料不像 MAVLink。</p></div>',
+      packets.length ? '' : `<div class="panel ${strict ? 'mav-err-panel' : ''}"><p class="mav-warn">${strict ? '✗ ' : ''}找不到 0xFE 或 0xFD 起始字元，這段資料不像 MAVLink。</p></div>`,
       ...packets.map(packetCard),
       junk.length ? `<div class="panel"><p class="hint">略過 ${junk.reduce((s, j) => s + j.bytes.length, 0)} 個不屬於封包的位元組：${junk.map((j) => `@${j.offset}: <code>${toHex(j.bytes)}</code>`).join('　')}</p></div>` : '',
     ].join('');
@@ -258,7 +272,7 @@ MAVLink 2 會把酬載尾端的 0x00 截掉，接收端要補回。</pre>
     const src = instSource === 'auto' ? (hasLive ? 'live' : hasParsed ? 'parsed' : 'demo') : instSource;
     if (src === 'live') return [src, instrumentValues(live), Object.keys(live).length ? '' : '（尚未收到資料）'];
     if (src === 'parsed') return [src, instrumentValues(parsedLatest), hasParsed ? '' : '（解析器裡沒有 ATTITUDE／VFR_HUD／GLOBAL_POSITION_INT）'];
-    return ['demo', demoValues(performance.now() / 1000), ''];
+    return ['demo', demoValues(performance.now() / 1000, { indoor: strict }), ''];
   };
   let raf = 0; let lastT = performance.now(); let lastLabel = '';
   const frame = (t) => {

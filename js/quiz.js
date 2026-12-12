@@ -92,9 +92,53 @@ export function buildQuiz(model, report, { seed = 1, count = 8 } = {}) {
   if (design.motor.brushed) qs.push({ q: '有刷空心杯馬達是由什麼驅動的？', options: ['MOSFET 開關（PWM）', '三相無刷電調', '伺服機訊號', '直接接電池'], answer: 0, explain: '有刷馬達只需要 MOSFET 以 PWM 控制電壓，因此不需要三相電調。' });
 
   const rand = rng(seed * 9973 + model.id.length);
+  if (model.soccerStrict) return strictQuiz(model, report, qs, rand, count);
   const pool = qs.map((q) => shuffleQ(q, rand));
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   return pool.slice(0, count);
+}
+
+/** F9A-B 足球規格題（FAI CIAM F9 2026 B 章）。 */
+export function soccerQuestions(model, report) {
+  const R = model.rules;
+  const env = report.envelope;
+  const qs = [
+    { q: `${R.cls} 比賽中，哪一架穿過對方球門圈才算得分？`, options: ['只有前鋒（Striker）', '任何一架', '守門員', '隊長'], answer: 0,
+      explain: '每隊 3–5 架，只有一架前鋒能得分；其他隊員穿過對方球門不算分，也不罰。' },
+    { q: `${R.cls} 的機體（含球籠與電池）重量上限是？`, options: uniq([`${R.maxWeightG} g`, `${R.maxWeightG * 2} g`, `${Math.round(R.maxWeightG / 2)} g`, `${R.maxWeightG + 500} g`]), answer: 0,
+      explain: `FAI 規則：${R.cls} 上限 ${R.maxWeightG} g、${R.maxCells}S、槳徑 ${R.maxPropIn} 吋；目前設計 ${formatMass(report.auw)}。` },
+    { q: '無人機足球規則要求失控保護（failsafe）啟動時要怎麼做？', options: ['馬達停轉', '自動返航', '原地懸停', '自動降落到起點'], answer: 0,
+      explain: '規則禁止預先編程的動作與自動位置修正，失控保護必須讓馬達停止；CLI 用 failsafe_procedure = DROP。' },
+    { q: `${R.cls} 的球籠直徑規定是？`, options: ['標稱 20 cm，公差 +2 cm（要能放進 22 cm 的圓）', '剛好 20 cm，不能超過', '至少 22 cm', '40 cm'], answer: 0,
+      explain: `FAI B.1.1：${R.cls} 球籠 20 cm +2 cm，所以整顆球要能放進 22 cm 的圓；每個開口面積 ≤ ${R.maxOpenCm2} cm²。` },
+    { q: `${R.cls} 的 LED 規定是？`, options: [`主燈條至少 ${R.minLeds} 顆，另有後方燈至少 ${R.rearLeds} 顆`, `最多 ${R.minLeds} 顆`, `至少 ${R.minLeds + R.rearLeds} 顆，不需要後方燈`, '不需要 LED'], answer: 0,
+      explain: `這是「下限」不是上限：外圈 ≥ ${R.minLeds} 顆顯示隊伍顏色，後方 ≥ ${R.rearLeds} 顆讓裁判分辨機頭方向。` },
+    { q: '紅隊前鋒的球籠 LED 應該亮什麼顏色？', options: ['藍色（對方隊伍的顏色）', '紅色（自己隊伍的顏色）', '綠色', '白色'], answer: 0,
+      explain: 'FAI B.1.5：一隊紅、一隊藍；前鋒用對方的顏色（紅隊前鋒亮藍），裁判一眼就知道誰能得分。' },
+    { q: `${R.cls} 建議的球場大小與籠高是？`, options: [`${R.arenaL} × ${R.arenaW} m，籠高 ${R.cageHeightM} m`, '14 × 7 m，籠高 5 m', '6 × 3 m，籠高 5 m', '10 × 5 m，籠高 3 m'], answer: 0,
+      explain: `14 × 7 m、高 5 m 是 F9A-A（40 cm 球）的場地；${R.cls} 用 ${R.arenaL} × ${R.arenaW} m、高 ${R.cageHeightM} m。` },
+    { q: `${R.cls} 球門圈的尺寸是？`, options: [`外徑 ${R.ringOuterCm} cm、內徑 ${R.ringInnerCm} cm`, '外徑 100 cm、內徑 60 cm', `外徑 ${R.ringInnerCm} cm、內徑 20 cm`, '內徑 70 cm'], answer: 0,
+      explain: `球門圈距底線 1 m、固定在天花板。內徑 ${R.ringInnerCm} cm 只比 20 cm 的球大一倍，要瞄準圈心才能完全穿過。` },
+    { q: '怎樣才算進球？', options: ['整顆球完全穿過對方球門圈，且朝對方底線方向', '球籠碰到球門圈就算', '從任何方向穿過都算', '穿過自己的球門圈'], answer: 0,
+      explain: 'FAI B.8.4：整顆球要完全穿過整個對方球門圈，方向朝對方底線；進球後全隊要先回己方半場才能再得分。' },
+    { q: '一場 F9A 比賽怎麼進行？', options: ['三局、每局 3 分鐘，先贏兩局者勝', '一局 10 分鐘', '兩局各 5 分鐘', '先進 5 球者勝'], answer: 0,
+      explain: `每局 3 分鐘、局間約 2–3 分鐘可換電池。此設計比賽強度估計可飛 ${report.match ? report.match.minutes.toFixed(1) : '—'} 分鐘。` },
+    { q: '比賽時可以用氣壓計定高（Altitude Hold）嗎？', options: ['不行，規則禁止自動修正位置或高度', '可以，比較好飛', '只有前鋒可以', '只有室內可以'], answer: 0,
+      explain: 'FAI B.1 禁止「經度、緯度或高度的自動定位或路徑修正」與預先編程動作；翻正用的 Turtle 模式則允許。' },
+  ];
+  if (env) qs.push({ q: `軸距 ${model.wheelbase} mm 裝 ${report.design.prop.d} 吋槳，槳尖掃過的最大圓約多大？`, options: uniq([`${env.envelopeMm.toFixed(0)} mm`, `${model.wheelbase} mm`, `${(report.design.prop.d * 25.4).toFixed(0)} mm`, `${(model.wheelbase * 2).toFixed(0)} mm`]), answer: 0,
+    explain: `對角馬達距離（軸距 ${model.wheelbase} mm）加一支槳的直徑 ${(report.design.prop.d * 25.4).toFixed(1)} mm ≈ ${env.envelopeMm.toFixed(1)} mm，必須小於球籠內徑 ${env.innerMm} mm，槳才不會打到球籠。` });
+  return qs;
+}
+
+/** F9A-B：足球規格題至少占一半以上（8 題中 5 題），其餘為通用動力題。 */
+function strictQuiz(model, report, generic, rand, count) {
+  const soccer = soccerQuestions(model, report);
+  const general = generic.filter((q) => !/比賽中|重量上限|失控保護/.test(q.q));
+  const order = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const nSoccer = Math.ceil(count * 0.625);
+  const picked = [...order(soccer.map((q) => shuffleQ(q, rand))).slice(0, nSoccer), ...order(general.map((q) => shuffleQ(q, rand))).slice(0, count - nSoccer)];
+  return order(picked);
 }
 
 export function posName(angle) {

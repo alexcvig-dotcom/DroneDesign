@@ -107,6 +107,12 @@ export function formatMass(g) {
   return `${g < 10 ? g.toFixed(1) : Math.round(g)} g`;
 }
 
+/** 零件重量：F9A-B（soccerStrict）一律顯示到 0.1 g，避免「11.5 g × 4」被四捨五入成 12 g 而對不上總重。 */
+export function formatPartMass(model, g) {
+  if (model?.soccerStrict && g != null && Math.abs(g) < 1000) return `${g.toFixed(1)} g`;
+  return formatMass(g);
+}
+
 export function formatMinutes(min) {
   if (min == null || !Number.isFinite(min)) return '—';
   if (min >= 60) return `${Math.floor(min / 60)} 小時 ${Math.round(min % 60)} 分`;
