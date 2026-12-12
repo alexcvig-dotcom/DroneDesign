@@ -8,6 +8,8 @@ export function render(root, app) {
   const draw = () => {
     if (idx >= quiz.length) {
       app.setQuizBest(score);
+      app.log(`測驗完成：${score}/${quiz.length}`);
+      if (score >= quiz.length * 0.8) app.task('quiz');
       root.innerHTML = `<section class="panel quiz">
         <h3>測驗完成</h3>
         <p class="score">${score} / ${quiz.length}</p>

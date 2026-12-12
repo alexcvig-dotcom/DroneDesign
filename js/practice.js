@@ -1,0 +1,52 @@
+// 練習任務：每個機型一組可自動打勾的步驟，加上一段要在真實世界完成的作業。
+// 步驟由各分頁回報的事件（app.task(id)）完成。
+
+const T = {
+  build: { id: 'build', text: '把所有零件組裝完成', where: 'build' },
+  smoke: { id: 'smoke', text: '用限流器通過冒煙測試', where: 'checks' },
+  motors: { id: 'motors', text: '拆槳做馬達方向測試，找出並反轉接反的馬達', where: 'checks' },
+  acc: { id: 'acc', text: '放在水平面上校正加速度計', where: 'checks' },
+  cli: { id: 'cli', text: '在韌體 CLI 儲存設定（save／param write）', where: 'cli' },
+  hover: { id: 'hover', text: '用定高模式懸停 20 秒不墜毀', where: 'sim' },
+  angle: { id: 'angle', text: '切到自穩 Angle 模式飛 20 秒', where: 'sim' },
+  flip: { id: 'flip', text: '切到手動 Acro 模式完成一次翻滾', where: 'sim' },
+  lap: { id: 'lap', text: '開競速模式飛完一圈', where: 'sim' },
+  lap20: { id: 'lap20', text: '一圈在 25 秒內完成', where: 'sim' },
+  wind: { id: 'wind', text: '開風的情況下飛 30 秒，不墜毀', where: 'sim' },
+  far: { id: 'far', text: '飛到離起飛點 100 公尺外再飛回來降落', where: 'sim' },
+  fw: { id: 'fw', text: '定高爬升後轉換成固定翼巡航', where: 'sim' },
+  land: { id: 'land', text: '飛行後平穩降落並上鎖', where: 'sim' },
+  quiz: { id: 'quiz', text: '測驗拿到 80 分以上', where: 'quiz' },
+};
+
+const BASE = [T.build, T.smoke, T.motors, T.acc, T.cli];
+
+/** 機型的任務步驟。 */
+export function tasksFor(model) {
+  const fly = (() => {
+    if (model.vtol) return [T.hover, T.fw, T.land];
+    if (model.id === 'race5') return [T.angle, T.lap, T.lap20, T.flip];
+    if (model.id === 'fpv5') return [T.angle, T.lap, T.flip, T.land];
+    if (model.id === 'lr7') return [T.angle, T.far, T.wind, T.land];
+    if (model.category === 'FPV' || model.category === '微型') return [T.angle, T.lap, T.land];
+    return [T.hover, T.wind, T.far, T.land];
+  })();
+  return [...BASE, ...fly, T.quiz];
+}
+
+/** 真實世界作業（模擬做完後的延伸）。 */
+export function homework(model) {
+  if (model.id === 'race5') return '在空曠場地擺 4 個門，用 Angle 模式飛 5 圈再換 Acro 飛 1 圈，記錄每圈時間，與模擬器的最佳圈速比較，並說明差異來源（風、視訊延遲、搖桿手感）。';
+  if (model.firmware === 'betaflight' && model.category !== '微型') return '實機組裝時第一次插電一定要接限流器，拆槳做馬達方向測試。飛完一顆電池後記下實際飛行時間與落地電壓，和設計計算機的估計值比較，差多少？為什麼？';
+  if (model.category === '微型') return '在室內用 Angle 模式繞椅子飛 8 字形，記下一顆電池能飛幾分鐘；試著把電池換成較高容量的型號，重新計算推重比並實測差異。';
+  if (model.vtol) return '用地面站規劃一條 2 公里的航線：垂直起飛、轉換、巡航、轉回多旋翼降落。計算機給的巡航航程夠不夠？預留多少電量作為返航餘裕？';
+  if (model.firmware === 'ardupilot') return '用地面站（Mission Planner 或 QGroundControl）連上飛控，看 MAVLink 心跳與電池訊息；在模擬器開風飛行，觀察定高只控制高度，水平仍會漂移，再思考 Loiter（GPS 定點）模式解決了什麼。';
+  return '用手機或電腦連上機體的 Wi-Fi／無線電，讀出電池電壓與姿態資料；比較 1S 電池滿電與沒電時的推力差異，說明為什麼微型機電池快沒電時會明顯變「軟」。';
+}
+
+/** 完成度。 */
+export function progress(model, done = {}) {
+  const list = tasksFor(model);
+  const n = list.filter((t) => done[t.id]).length;
+  return { done: n, total: list.length, complete: n === list.length };
+}

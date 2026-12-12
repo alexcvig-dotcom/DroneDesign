@@ -5,6 +5,7 @@ import { operatingPoint } from '../physics.js';
 import { dirName, posName } from '../quiz.js';
 
 let mt = null; // 馬達測試的暫存狀態
+let level = null; // 加速度計校正：機體目前的傾斜（度）
 let timers = [];
 
 export function destroy() { timers.forEach(clearTimeout); timers = []; }
@@ -13,11 +14,16 @@ export function render(root, app) {
   destroy();
   const { model } = app;
   const reversed = new Set(wiredReversed(model));
+  level = { pitch: 3 + Math.random() * 5, roll: -(2 + Math.random() * 5), msg: '', bad: false };
   mt = { motors: motorLayout(model).map((m, i) => ({ ...m, reversed: reversed.has(i), fixed: false, verified: false, spinning: false, asked: false })), msg: '' };
   root.innerHTML = `
     <div class="grid-2">
       <section class="panel" id="smoke"></section>
       <section class="panel" id="motortest"></section>
+    </div>
+    <div class="grid-2">
+      <section class="panel" id="power"></section>
+      <section class="panel" id="acc"></section>
     </div>
     <section class="panel" id="preflight"></section>`;
   root.addEventListener('click', (e) => onClick(e, root, app));
@@ -32,20 +38,63 @@ function onClick(e, root, app) {
   const { build } = app;
   if (act === 'smoke') {
     if (!app.ready.smoke.ok) return app.toast(app.ready.smoke.reason, 'bad');
+    if (app.power) return app.toast('先拔下電池，再串接限流器插電', 'bad');
     mt.smokeRunning = true; draw(root, app);
+    app.log('限流器串接，通電中…');
     timers.push(setTimeout(() => {
       mt.smokeRunning = false;
       app.setBuild({ ...app.build, checks: { ...app.build.checks, smoke: true } });
-      app.toast('冒煙測試通過', 'good');
+      app.log(`冒煙測試通過：待機電流 ${app.model.avionicsA.toFixed(2)} A，限流器未觸發`, 'good');
+      app.task('smoke');
+      app.toast('冒煙測試通過，拔掉限流器後可以直接插電池', 'good');
       draw(root, app);
     }, 1400));
     return;
+  }
+  if (act === 'plug') {
+    if (!app.power) {
+      if (!app.ready.smoke.ok) return app.toast(app.ready.smoke.reason, 'bad');
+      if (!build.checks.smoke) return app.toast('第一次通電必須先接限流器做冒煙測試', 'bad');
+      app.setPower(true);
+      if (build.installed.includes('props')) app.toast('螺旋槳已裝上：插電後手遠離槳葉，不要解鎖', 'warn');
+    } else app.setPower(false);
+    return draw(root, app);
+  }
+  if (act === 'level') {
+    level.pitch = (Math.random() - 0.5) * 0.6; level.roll = (Math.random() - 0.5) * 0.6;
+    level.msg = '已放到水平桌面，氣泡在中心。'; level.bad = false;
+    return draw(root, app);
+  }
+  if (act === 'tilt') {
+    level.pitch = 3 + Math.random() * 6; level.roll = (Math.random() - 0.5) * 10;
+    level.msg = '機體被碰歪了。'; level.bad = false;
+    return draw(root, app);
+  }
+  if (act === 'acc') {
+    if (!app.ready.acc.ok) return app.toast(app.ready.acc.reason, 'bad');
+    if (!app.power) return app.toast('校正需要通電：請先插上電池（或接 USB）', 'bad');
+    const tilt = Math.hypot(level.pitch, level.roll);
+    if (tilt > 2) {
+      level.bad = true;
+      level.msg = `校正失敗的示範：機體傾斜 ${tilt.toFixed(1)}° 時校正，飛控會把「歪的」當成水平，自穩模式放開搖桿也會一直往一邊飄。請先放平再校正。`;
+      app.log(`ACC 校正被拒：傾斜 ${tilt.toFixed(1)}°`, 'bad');
+      app.toast('機體不水平，不能校正', 'bad');
+      return draw(root, app);
+    }
+    app.setBuild({ ...app.build, checks: { ...app.build.checks, acc: true } });
+    level.msg = '加速度計校正完成：飛控記住了這個姿態就是水平。'; level.bad = false;
+    app.log(`ACC 校正完成（偏移 pitch ${level.pitch.toFixed(2)}°, roll ${level.roll.toFixed(2)}°）`, 'good');
+    app.task('acc');
+    app.toast('加速度計校正完成', 'good');
+    return draw(root, app);
   }
   if (act === 'gotobuild') return app.goto('build');
   if (act === 'gotosim') return app.goto('sim');
   if (!app.ready.motors.ok && act !== 'reset') return app.toast(app.ready.motors.reason, 'bad');
   const m = mt.motors[i];
+  if (act === 'spin' && !app.power) return app.toast('馬達測試需要插上電池（只接 USB 時電調沒有電，馬達不會轉）', 'bad');
   if (act === 'spin') {
+    app.log(`馬達測試：M${m.num} 以 5% 油門轉動`);
     mt.motors.forEach((x) => { x.spinning = false; });
     m.spinning = true; m.asked = true;
     mt.msg = `馬達 ${m.num}（${posName(m.angle)}）正在轉動，應為${dirName(m.dir)}。實際轉向正確嗎？`;
@@ -55,14 +104,17 @@ function onClick(e, root, app) {
     if (act === 'ok' && actuallyWrong) mt.msg = `再看仔細：馬達 ${m.num} 的實際轉向和應有方向相反（紅色箭頭）。`;
     else if (act === 'wrong' && !actuallyWrong) mt.msg = `馬達 ${m.num} 的轉向其實是正確的，不需要反轉。`;
     else if (act === 'ok') { m.verified = true; mt.msg = `馬達 ${m.num} 確認正確。`; }
-    else { m.needsFix = true; mt.msg = `沒錯，馬達 ${m.num} 轉反了。可以在電調設定軟體中反轉方向，或對調任意兩條馬達線。`; }
+    else { m.needsFix = true; app.log(`M${m.num} 轉向相反`, 'bad'); mt.msg = `沒錯，馬達 ${m.num} 轉反了。可以在電調設定軟體中反轉方向，或對調任意兩條馬達線。`; }
   } else if (act === 'fix') {
     m.fixed = true; m.needsFix = false; m.asked = false;
+    app.log(`M${m.num} 已設定反轉（電調方向設定）`);
     mt.msg = `已反轉馬達 ${m.num} 的方向，請再轉一次確認。`;
   }
   if (mt.motors.every((x) => x.verified) && !build.checks.motors) {
     app.setBuild({ ...app.build, checks: { ...app.build.checks, motors: true } });
-    mt.msg = '全部馬達轉向正確，馬達測試通過！現在可以裝上螺旋槳了。';
+    mt.msg = '全部馬達轉向正確，馬達測試通過！拔下電池後就可以裝上螺旋槳了。';
+    app.log('馬達方向測試通過', 'good');
+    app.task('motors');
     app.toast('馬達方向測試通過', 'good');
   }
   draw(root, app);
@@ -109,18 +161,51 @@ function draw(root, app) {
     </div>
     <p class="msg">${mt.msg || '綠色箭頭為應有轉向；轉動後若出現紅色箭頭表示接反。'}</p>`;
 
+  drawPowerAcc(root, app);
   const items = [
     ['所有零件安裝完成', app.stats.complete],
     ['冒煙測試通過', build.checks.smoke],
     ['馬達方向測試通過', build.checks.motors],
+    ['加速度計已校正', build.checks.acc],
     ['螺旋槳已安裝且方向正確', build.installed.includes('props')],
     ['設計計算無過載警告', app.report.warnings.filter((w) => w.key !== 'hover' || !app.report.hover).length === 0],
   ];
   root.querySelector('#preflight').innerHTML = `
-    <div class="panel-head"><h3>3. 起飛前檢查</h3>${badge(ready.fly.ok)}</div>
+    <div class="panel-head"><h3>4. 起飛前檢查</h3>${badge(ready.fly.ok)}</div>
     <ul class="checklist">${items.map(([t, ok]) => `<li class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${t}</li>`).join('')}</ul>
     ${app.report.warnings.length ? `<p class="warn-box">設計計算機有 ${app.report.warnings.length} 項警告，仍可試飛，但實機可能過熱或損壞。</p>` : ''}
     <div class="btn-row"><button class="btn" data-act="gotosim" ${ready.fly.ok ? '' : 'disabled'}>前往模擬飛行</button>${ready.fly.ok ? '' : `<span class="muted">${ready.fly.reason}</span>`}</div>`;
+}
+
+function drawPowerAcc(root, app) {
+  const { build, ready } = app;
+  root.querySelector('#power').innerHTML = `
+    <div class="panel-head"><h3>電池</h3><span class="badge ${app.power ? 'warn' : ''}">${app.power ? '已插上' : '已拔下'}</span></div>
+    <p>冒煙測試通過、拿掉限流器後，才直接插電池。馬達測試與加速度計校正都需要通電；<strong>裝或拆螺旋槳前一定要先拔電池</strong>。</p>
+    <div class="power-plug ${app.power ? 'on' : ''}" aria-hidden="true"><span class="plug-a">XT60</span><span class="plug-gap"></span><span class="plug-b">電池</span></div>
+    <div class="btn-row"><button class="btn ${app.power ? 'warn' : ''}" data-act="plug" ${build.checks.smoke ? '' : 'disabled'}>${app.power ? '拔下電池' : '插上電池'}</button>
+      ${build.checks.smoke ? '' : '<span class="muted">先完成冒煙測試</span>'}</div>`;
+  const tilt = Math.hypot(level.pitch, level.roll);
+  const bx = 60 + Math.max(-40, Math.min(40, level.roll * 6)), by = 60 + Math.max(-40, Math.min(40, level.pitch * 6));
+  root.querySelector('#acc').innerHTML = `
+    <div class="panel-head"><h3>3. 加速度計校正</h3>${badge(build.checks.acc)}</div>
+    <p>自穩與定高模式靠加速度計判斷「哪邊是下面」。把機體放在水平面上、保持不動再校正（Betaflight：設定頁的 Calibrate Accelerometer；ArduPilot：Accel Calibration）。</p>
+    ${ready.acc.ok ? '' : `<p class="warn-box">${ready.acc.reason}</p>`}
+    <div class="level-row">
+      <svg viewBox="0 0 120 120" class="bubble" role="img" aria-label="水平儀，傾斜 ${tilt.toFixed(1)} 度">
+        <circle cx="60" cy="60" r="54" class="bub-bg"/><circle cx="60" cy="60" r="14" class="bub-ring"/>
+        <circle cx="${bx}" cy="${by}" r="10" class="bub ${tilt > 2 ? 'off' : ''}"/>
+      </svg>
+      <div class="meter-row"><div class="meter"><span>Pitch</span><strong>${level.pitch.toFixed(1)}°</strong></div>
+        <div class="meter"><span>Roll</span><strong>${level.roll.toFixed(1)}°</strong></div>
+        <div class="meter"><span>傾斜</span><strong class="${tilt > 2 ? 'bad' : 'good'}">${tilt.toFixed(1)}°</strong></div></div>
+    </div>
+    <div class="btn-row">
+      <button class="btn ghost" data-act="level">放到水平桌面</button>
+      <button class="btn ghost" data-act="tilt">碰歪一點</button>
+      <button class="btn" data-act="acc" ${ready.acc.ok ? '' : 'disabled'}>校正加速度計</button>
+    </div>
+    ${level.msg ? `<p class="msg ${level.bad ? 'bad' : ''}">${level.msg}</p>` : ''}`;
 }
 
 function badge(ok) { return `<span class="badge ${ok ? 'good' : ''}">${ok ? '通過' : '未完成'}</span>`; }

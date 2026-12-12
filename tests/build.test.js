@@ -71,7 +71,21 @@ test('測試與飛行的前置條件', () => {
   b = install(fpv, b, 'props').build;
   assert.match(readiness(fpv, b).motors.reason, /拆下螺旋槳/);
   b = { ...b, checks: { ...b.checks, motors: true } };
+  assert.match(readiness(fpv, b).fly.reason, /加速度計/);
+  b = { ...b, checks: { ...b.checks, acc: true } };
   assert.equal(readiness(fpv, b).fly.ok, true);
+});
+
+test('加速度計校正：需先通過冒煙測試；拆下飛控後失效，拆電池不影響', () => {
+  let b = buildAll(fpv);
+  assert.match(readiness(fpv, b).acc.reason, /冒煙/);
+  b = { ...b, checks: { smoke: true, motors: true, acc: true } };
+  assert.equal(readiness(fpv, b).acc.ok, true);
+  b = remove(fpv, b, 'props').build;
+  b = remove(fpv, b, 'battery').build;
+  assert.equal(b.checks.acc, true);
+  for (const id of ['antenna', 'vtx', 'cam', 'rx', 'fc']) b = remove(fpv, b, id).build;
+  assert.equal(b.checks.acc, false);
 });
 
 test('拆下電子零件後檢查結果失效', () => {

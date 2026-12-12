@@ -12,6 +12,9 @@ import * as cliView from './ui/cli-view.js';
 import * as simView from './ui/sim-view.js';
 import * as quizView from './ui/quiz-view.js';
 import * as mavlinkView from './ui/mavlink-view.js';
+import * as tasksView from './ui/tasks-view.js';
+import { tasksFor, progress } from './practice.js';
+import { modelFromHash, hashFor } from './routes.js';
 
 const STORAGE_KEY = 'dronedesign:v1';
 const TABS = [
@@ -23,6 +26,7 @@ const TABS = [
   { id: 'sim', label: '模擬飛行', view: simView },
   { id: 'mavlink', label: 'MAVLink 解析', view: mavlinkView },
   { id: 'quiz', label: '測驗', view: quizView },
+  { id: 'tasks', label: '練習任務', view: tasksView },
 ];
 
 function loadStore() {
@@ -42,6 +46,7 @@ function modelState(id) {
   return s;
 }
 
+const logListeners = new Set();
 let reportCache = { key: '', value: null };
 
 export const app = {
@@ -68,6 +73,33 @@ export const app = {
   setQuizBest(score) { this.state.quizBest = Math.max(this.state.quizBest ?? 0, score); save(); },
   goto(tab) { selectTab(tab); },
   toast,
+  // 電池是否插著（只在這次瀏覽有效，不存檔）
+  power: false,
+  setPower(on) { this.power = on; this.log(on ? '電池已插上' : '電池已拔下'); },
+  /** 飛控事件紀錄（Betaflight／ArduPilot 風格的時間戳記），每個機型保留最近 120 筆。 */
+  log(text, kind = '') {
+    const d = new Date();
+    const t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+    const st = this.state;
+    st.fcLog = [...(st.fcLog ?? []), { t, text, kind }].slice(-120);
+    save();
+    logListeners.forEach((f) => f());
+  },
+  onLog(f) { logListeners.add(f); return () => logListeners.delete(f); },
+  /** 完成練習任務的一個步驟（機型沒有這個步驟時忽略）。 */
+  task(id) {
+    const st = this.state;
+    st.tasks ??= {};
+    if (st.tasks[id]) return false;
+    const t = tasksFor(this.model).find((x) => x.id === id);
+    if (!t) return false;
+    st.tasks[id] = true;
+    save();
+    const p = progress(this.model, st.tasks);
+    this.log(`任務完成：${t.text}（${p.done}/${p.total}）`, 'good');
+    toast(p.complete ? `🎉 ${this.model.short} 的練習任務全部完成！` : `任務完成：${t.text}（${p.done}/${p.total}）`, 'good');
+    return true;
+  },
 };
 
 function save() {
@@ -133,8 +165,10 @@ function renderTabs() {
 
 function selectTab(id) {
   if (current?.view.destroy) current.view.destroy();
+  logListeners.clear();
   app.tab = id;
   store.tab = id; save();
+  syncHash();
   current = TABS.find((t) => t.id === id) ?? TABS[0];
   renderTabs();
   // 換新節點，避免前一個分頁的事件監聽殘留
@@ -144,7 +178,14 @@ function selectTab(id) {
   current.view.render(el, app);
 }
 
+/** 網址同步：#fpv5 或 #fpv5/sim，可直接分享或放進課綱。 */
+function syncHash() {
+  const h = hashFor(app.model.id, app.tab);
+  if (location.hash !== h) history.replaceState(null, '', h);
+}
+
 function selectModel(id) {
+  if (store.current !== id) app.power = false;
   store.current = id; save();
   renderPicker(); renderHead(); renderStats();
   selectTab(app.tab);
@@ -162,6 +203,16 @@ document.getElementById('reset-all').addEventListener('click', () => {
   store.models = {}; save(); selectModel(app.model.id); toast('已重設所有機型的進度');
 });
 
+const TAB_IDS = TABS.map((t) => t.id);
+function applyHash() {
+  const r = modelFromHash(location.hash, TAB_IDS);
+  if (!r) return false;
+  if (r.tab) app.tab = r.tab;
+  selectModel(r.model);
+  return true;
+}
+window.addEventListener('hashchange', applyHash);
+
 store.current = MODEL_BY_ID[store.current] ? store.current : MODELS[0].id;
 app.tab = TABS.some((t) => t.id === store.tab) ? store.tab : 'build';
-selectModel(store.current);
+if (!applyHash()) selectModel(store.current);
