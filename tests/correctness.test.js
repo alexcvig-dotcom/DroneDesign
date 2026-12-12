@@ -39,7 +39,11 @@ test('P0-3 同一機型的接線圖協定與 CLI 參數一致（ArduPilot DShot6
     const params = generateParams(model, r.design, r);
     const ap = params.find((p) => /M(OT|_)_?PWM_TYPE$/.test(p.key) || p.key.endsWith('PWM_TYPE'));
     const bf = params.find((p) => p.key === 'motor_pwm_protocol');
-    if (model.firmware === 'ardupilot') assert.equal(ap.value, String(proto.ap), model.id);
+    if (model.layout === 'plane' || model.layout === 'heli') {
+      // 固定翼與直升機的電調接 PWM 輸出通道（SERVOn_FUNCTION），沒有 MOT_PWM_TYPE
+      assert.equal(proto.name, 'PWM', model.id);
+      assert.ok(params.some((p) => /^SERVO\d_FUNCTION$/.test(p.key) && ['70', '31'].includes(p.value)), model.id);
+    } else if (model.firmware === 'ardupilot') assert.equal(ap.value, String(proto.ap), model.id);
     if (model.firmware === 'betaflight') assert.equal(bf.value, proto.bf, model.id);
   }
   const t = designReport(MODEL_BY_ID.trainer, defaultSelection(MODEL_BY_ID.trainer));

@@ -7,9 +7,9 @@ const fpv = MODEL_BY_ID.fpv5;
 const sel = defaultSelection(fpv);
 const buildAll = (m) => assemblyOrder(m).reduce((b, id) => install(m, b, id).build, createBuild(m));
 
-test('共有 16 種機型，id 不重複', () => {
-  assert.equal(MODELS.length, 16);
-  assert.equal(new Set(MODELS.map((m) => m.id)).size, 16);
+test('共有 18 種機型，id 不重複', () => {
+  assert.equal(MODELS.length, 18);
+  assert.equal(new Set(MODELS.map((m) => m.id)).size, 18);
 });
 
 for (const m of MODELS) {

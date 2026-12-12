@@ -84,6 +84,8 @@ export function render(root, app) {
       <div class="sim-tasks" id="simtasks" aria-live="polite"></div>
       <div class="telemetry" id="tele"></div>
       <p class="hint" id="modehint"></p>
+      ${model.wing ? `<p class="hint">固定翼：解鎖後油門推到 80% 以上沿跑道滑跑，速度超過約 ${Math.round(model.wing.stallSpeed * 3.6 * 1.2)} km/h 再拉桿（↓）起飛。搖桿是 FBWA 模式：放開自動改平；左右壓坡度轉彎。降落時收油門、以小角度下滑，接地下降率要低於 2.5 m/s。</p>` : ''}
+      ${model.layout === 'heli' ? '<p class="hint">直升機：主旋翼改變螺距產生升力，尾旋翼抵消反扭力。操作方式與多旋翼相同（定高／自穩），但主旋翼較大、反應較慢。</p>' : ''}
       ${model.vtol ? '<p class="hint">VTOL：先定高爬升到 10 m 以上再按 T 轉換，空速超過失速速度 1.2 倍後升力馬達停轉。</p>' : ''}
       ${Object.values(SIM_MEDIA).map((m) => `<p class="sim-credit">${creditHtml(m, m.label ?? '素材')}</p>`).join('')}
     </aside>
@@ -124,7 +126,7 @@ export function render(root, app) {
       if (tr.air.angle >= 20) app.task('angle');
       if (sim.acro && (Math.abs(sim.roll) > 2.6 || Math.abs(sim.pitch) > 2.6)) app.task('flip');
       if (tr.windAir >= 30) app.task('wind');
-      if (sim.mode === 'fw') app.task('fw');
+      if (sim.mode === 'fw') app.task(model.wing ? 'takeoff' : 'fw');
     }
     if (!sim.armed && !sim.crashed && sim.pos[1] <= 0 && tr.flown > 5) {
       app.task('land');
@@ -156,7 +158,7 @@ export function render(root, app) {
   const refresh = () => {
     const cur = flightModeOf(sim);
     root.querySelectorAll('[data-mode]').forEach((b) => { const on = b.dataset.mode === cur; b.classList.toggle('ghost', !on); b.setAttribute('aria-pressed', on); b.disabled = sim.mode !== 'hover'; });
-    root.querySelector('#modehint').textContent = FLIGHT_MODES.find((m) => m.id === cur).hint;
+    root.querySelector('#modehint').textContent = model.wing ? '固定翼 FBWA：搖桿控制坡度與爬升角，放開自動改平；油門直接控制馬達。' : FLIGHT_MODES.find((m) => m.id === cur).hint;
     root.querySelector('#racename').textContent = race ? '開' : '關';
     root.querySelector('#windname').textContent = sim.wind.on ? `${sim.wind.speed.toFixed(1)} m/s` : '關';
     root.querySelector('#stickname').textContent = sticksOn ? '開' : '關';

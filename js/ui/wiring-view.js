@@ -100,7 +100,7 @@ function draw(root, app) {
   layout.forEach((m, i) => {
     const y = 150 + i * ((H - 190) / Math.max(1, n - 1 || 1));
     const yy = n === 1 ? H / 2 : y;
-    const label = `M${m.num} ${posName(m.angle)}${m.level ? (m.level === 'top' ? '上' : '下') : ''}`;
+    const label = `M${m.num} ${m.center ? (model.layout === 'heli' ? '主旋翼（齒輪減速）' : '機頭拉力') : posName(m.angle)}${m.level ? (m.level === 'top' ? '上' : '下') : ''}`;
     out.push(`<g class="wbox motor ${motorOk ? '' : 'bad'}" data-part="${model.parts.find((p) => p.id === 'motors') ? 'motors' : ''}"><circle cx="${mx + 30}" cy="${yy}" r="22"/><text class="wtitle" x="${mx + 30}" y="${yy + 5}" text-anchor="middle">M${m.num}</text>
       <text class="wline" x="${mx + 62}" y="${yy - 4}">${label}・${m.dir}</text>
       <text class="wline dim" x="${mx + 62}" y="${yy + 14}">${design.motor.kv}KV・${r.full.motorA.toFixed(1)} A 峰值</text></g>`);

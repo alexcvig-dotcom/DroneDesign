@@ -7,6 +7,7 @@ export const ALIASES = {
   cinewhoop: 'cine3', longrange: 'lr7', lr: 'lr7', f450: 'trainer', survey: 'mapping', x8: 'cinex8',
   agrihex: 'agri', quadplane: 'vtol', swarm: 'crazyflie', cf: 'crazyflie', sprig: 'esp32', espdrone: 'esp32',
   'f9a-a': 'f9aa', f9a: 'f9aa', soccer: 'f9aa', dronesoccer: 'f9aa', 'f9a-b': 'f9ab', soccer20: 'f9ab', soccer40: 'f9aa',
+  airplane: 'plane', fixedwing: 'plane', trainerplane: 'plane', wing: 'plane', helicopter: 'heli', heli450: 'heli', trex: 'heli',
 };
 
 /** 解析網址錨點；無法辨識時回傳 null。 */

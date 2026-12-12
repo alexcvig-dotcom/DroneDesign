@@ -85,6 +85,10 @@ export function buildDrone(model, sel) {
 
   const big = model.wheelbase > 600;
   const soccer = !!model.rules;
+  if (model.layout === 'plane' || model.layout === 'heli') {
+    (model.layout === 'plane' ? buildPlane : buildHeli)(add, sel);
+    return { root, parts };
+  }
   const R = model.layout === 'quadplane' ? 95 : 105;
   const motors = motorPositions(model, R).map((m) => ({ ...m, z: m.y, lvl: m.level === 'bottom' ? -1 : m.level === 'top' ? 1 : 0 }));
   const upper = motors.filter((m) => m.lvl >= 0);
@@ -238,6 +242,66 @@ export function buildDrone(model, sel) {
   root.add(nose);
 
   return { root, parts };
+}
+
+/** 固定翼教練機：機身沿 z 軸（機頭 −z），上單翼在 y ≈ 30。 */
+function buildPlane(add, sel) {
+  const setPos = (obj, x, y, z) => { obj.position.set(x, y, z); return obj; };
+  const fus = group(
+    box(26, 30, 210, 'white', 0, 0, -20),
+    setPos(cyl(10, 90, 'white', 0, 0, 0, 16, 4).rotateX(Math.PI / 2), 0, 4, 128),
+    box(22, 10, 40, 'lens', 0, 18, -70),
+    box(28, 4, 20, 'orange', 0, -16, -110),
+  );
+  add('frame', fus, [0, 0, 0]);
+  add('gear', group(
+    box(3, 30, 3, 'metal', 0, -28, -110), cyl(7, 4, 'chip', 0, -44, -110, 16).rotateZ(Math.PI / 2),
+    beam([-2, -14, 10], [-36, -42, 14], 4, 3, 'metal'), beam([2, -14, 10], [36, -42, 14], 4, 3, 'metal'),
+    setPos(cyl(9, 5, 'chip', 0, 0, 0, 16).rotateZ(Math.PI / 2), -38, -44, 14), setPos(cyl(9, 5, 'chip', 0, 0, 0, 16).rotateZ(Math.PI / 2), 38, -44, 14),
+  ), [0, -70, 0]);
+  const wing = group(
+    box(178, 5, 50, 'white', -89, 26, -12), box(178, 5, 50, 'white', 89, 26, -12),
+    box(30, 5.5, 50, 'orange', -160, 26.3, -12), box(30, 5.5, 50, 'orange', 160, 26.3, -12),
+  );
+  wing.children[0].rotation.z = 0.04; wing.children[1].rotation.z = -0.04;
+  add('wings', wing, [0, 80, 0]);
+  add('tail', group(box(130, 3, 30, 'white', 0, 8, 160), box(130, 3.2, 8, 'orange', 0, 8.2, 172), box(3, 52, 34, 'orange', 0, 34, 162)), [0, 40, 70]);
+  add('motors', setPos(group(cyl(12, 14, 'metal', 0, 0, 0), cyl(11, 10, 'bell', 0, 10, 0)).rotateX(-Math.PI / 2), 0, 4, -156), [0, 0, -60]);
+  const blades = PROPS[sel?.prop ?? 'p9045']?.blades ?? 2;
+  const pg = new THREE.Group();
+  for (let i = 0; i < blades; i++) { const b = box(50, 9, 2, 'propDark', 25, 0, 0); const h = new THREE.Group(); h.add(b); h.rotation.z = (i / blades) * Math.PI * 2 + 0.3; pg.add(h); }
+  pg.add(setPos(mesh(new THREE.ConeGeometry(9, 16, 16), 'white').rotateX(-Math.PI / 2), 0, 0, -8));
+  add('props', setPos(pg, 0, 4, -176), [0, 0, -90]);
+  add('esc', box(14, 8, 26, 'chip', 0, 0, -128), [0, -50, 0]);
+  add('battery', group(box(20, 18, 50, 'battery'), box(20.5, 3, 14, 'label')).translateZ(-80), [0, 0, 0]);
+  add('fc', group(box(20, 2.5, 22, 'pcb'), box(8, 2, 8, 'chip', 0, 2, 0), box(4, 2, 7, 'orange', 0, 2, -8)).translateY(4).translateZ(10), [0, 60, 0]);
+  add('gps', group(cyl(10, 5, 'white', 0, 0, 0)).translateY(18).translateZ(54), [0, 70, 0]);
+  add('rx', box(10, 4, 8, 'chip', 0, 4, 70), [-40, 40, 0]);
+  add('servos', group(box(10, 8, 6, 'chip', -100, 30, -20), box(10, 8, 6, 'chip', 100, 30, -20), box(6, 8, 10, 'chip', -10, 14, 100), box(6, 8, 10, 'chip', 10, 14, 100)), [0, 45, 0]);
+  add('airspeed', cyl(1.8, 30, 'metal', 150, 26, -46).rotateX(Math.PI / 2), [40, 0, -40]);
+}
+
+/** 450 級直升機：主旋翼在 y ≈ 70，尾管沿 +z。 */
+function buildHeli(add, sel) {
+  const setPos = (obj, x, y, z) => { obj.position.set(x, y, z); return obj; };
+  add('frame', group(box(3, 46, 100, 'carbon', -15, 0, 0), box(3, 46, 100, 'carbon', 15, 0, 0), box(30, 3, 100, 'carbon', 0, -22, 0),
+    box(3, 3, 100, 'metal', -40, -46, 0), box(3, 3, 100, 'metal', 40, -46, 0), beam([-15, -22, -20], [-40, -46, -20], 3, 3, 'metal'), beam([15, -22, -20], [40, -46, -20], 3, 3, 'metal'), beam([-15, -22, 25], [-40, -46, 25], 3, 3, 'metal'), beam([15, -22, 25], [40, -46, 25], 3, 3, 'metal')), [0, -30, 0]);
+  add('motors', group(cyl(10, 22, 'metal', 0, 0, 0), cyl(9.5, 8, 'bell', 0, 14, 0), cyl(26, 3, 'white', 0, 24, -26)).translateZ(26), [40, 0, 0]);
+  add('esc', box(12, 8, 22, 'chip', -26, -6, 36), [-50, 0, 0]);
+  add('fc', group(box(14, 2.5, 14, 'pcb'), box(6, 2, 6, 'chip', 0, 2, 0), box(3, 2, 6, 'orange', 0, 2, -6)).translateX(18).translateY(-20).translateZ(40), [50, -20, 0]);
+  add('battery', group(box(30, 22, 56, 'battery'), box(30.5, 3, 14, 'label')).translateY(-6).translateZ(-36), [0, 0, -90]);
+  add('head', group(cyl(2.5, 50, 'metal', 0, 50, 0, 8), cyl(12, 5, 'metal', 0, 34, 0), box(40, 6, 8, 'carbon', 0, 74, 0), box(10, 12, 10, 'metal', 0, 72, 0)), [0, 60, 0]);
+  add('servos', group(...[0, 120, 240].map((a) => { const r = (a * Math.PI) / 180; return box(8, 14, 10, 'chip', Math.sin(r) * 24, 18, -Math.cos(r) * 24); })), [0, 30, -30]);
+  add('boom', group(cyl(4, 170, 'carbon', 0, 0, 0, 12).rotateX(Math.PI / 2).translateY(0), box(40, 3, 14, 'carbon', 0, 0, 60), box(3, 20, 18, 'carbon', 0, -10, 60)).translateY(14).translateZ(132), [0, 0, 70]);
+  const tail = group(cyl(4, 16, 'metal', 0, 0, 0).rotateZ(Math.PI / 2), box(2, 88, 6, 'white', -8, 0, 0));
+  add('tail', setPos(tail, -10, 14, 214), [-40, 0, 60]);
+  add('rx', box(10, 4, 8, 'chip', 0, -12, 52), [0, -40, 40]);
+  add('gps', group(cyl(1.2, 24, 'metal', 0, 12, 0, 6), cyl(8, 4, 'white', 0, 24, 0)).translateY(14).translateZ(100), [0, 60, 0]);
+  add('canopy', (() => { const c = mesh(new THREE.SphereGeometry(40, 24, 14), 'orange'); c.scale.set(0.75, 0.9, 1.5); c.position.set(0, 4, -34); c.material.transparent = true; c.material.opacity = 0.88; return c; })(), [0, 20, -120]);
+  const R = 150;
+  const rotor = group(...[0, 1].map((i) => { const b = box(R - 14, 2, 14, 'propDark', (R / 2 + 7) * (i ? -1 : 1), 0, 0); return b; }), cyl(6, 6, 'metal'));
+  rotor.position.set(0, 80, 0); rotor.rotation.y = 0.5;
+  add('props', rotor, [0, 80, 0]);
 }
 
 /* ---------- 視圖 ---------- */
@@ -425,6 +489,9 @@ export function mountBuild3D(container, { onPick } = {}) {
       if (shadow) scene.remove(shadow);
       current = { ...buildDrone(model, sel), key };
       scene.add(current.root);
+      // 機體置中（直升機尾管、固定翼機身前後不對稱）
+      const c0 = new THREE.Box3().setFromObject(current.root).getCenter(new THREE.Vector3());
+      current.root.position.set(-c0.x, 0, -c0.z);
       const size = new THREE.Box3().setFromObject(current.root).getSize(new THREE.Vector3());
       const radius = Math.max(size.x, size.z) / 2;
       shadow = contactShadow(radius * 1.25);

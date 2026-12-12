@@ -5,7 +5,12 @@ import { PROPS } from '../data/catalog.js';
 
 const DUCTED = new Set(['whoop', 'cine3']);
 
+/** 單動力機型（固定翼、直升機）的馬達位置，以 SVG 座標表示。 */
+const SINGLE_MOTOR = { plane: { x: 0, y: -150 }, heli: { x: 0, y: 26 } };
+
 export function motorPositions(model, radius) {
+  const single = SINGLE_MOTOR[model.layout];
+  if (single) return motorLayout(model).map((m) => ({ ...m, ...single }));
   return motorLayout(model).map((m) => {
     const a = (m.angle * Math.PI) / 180;
     return { ...m, x: Math.sin(a) * radius, y: -Math.cos(a) * radius };
@@ -39,6 +44,7 @@ export function droneSvg(model, opts = {}) {
   const installed = opts.installed ? new Set(opts.installed) : null;
   const has = (id) => !installed || installed.has(id);
   const st = (id) => (has(id) ? 'on' : 'ghost') + (opts.highlight === id ? ' hl' : '');
+  if (model.layout === 'plane' || model.layout === 'heli') return singleSvg(model, opts, st, size);
   const exists = (id) => model.parts.some((p) => p.id === id);
   const R = model.layout === 'quadplane' ? 95 : 105;
   const motors = motorPositions(model, R);
@@ -110,11 +116,58 @@ export function droneSvg(model, opts = {}) {
   const cage = exists('cage') ? `<g class="part cage ${st('cage')}" data-part="cage"><circle cx="0" cy="0" r="168"/>${[0.35, 0.7].map((k) => `<ellipse cx="0" cy="0" rx="${(168 * k).toFixed(0)}" ry="168"/><ellipse cx="0" cy="0" rx="168" ry="${(168 * k).toFixed(0)}"/>`).join('')}<line x1="-168" y1="0" x2="168" y2="0"/><line x1="0" y1="-168" x2="0" y2="168"/></g>` : '';
   const view = model.layout === 'quadplane' ? '-185 -170 370 340' : '-180 -180 360 360';
   return `<svg class="drone-svg" viewBox="${view}" width="${size}" height="${size}" role="img" aria-label="${model.name} 俯視圖">
-    <g class="front-mark"><path d="M0,-176 L-8,-162 L8,-162 Z"/><text x="0" y="-150">機頭</text></g>
+    ${model.layout === 'plane' ? '<g class="front-mark"><path d="M-140,-176 L-148,-162 L-132,-162 Z"/><text x="-140" y="-150">機頭</text></g>' : '<g class="front-mark"><path d="M0,-176 L-8,-162 L8,-162 Z"/><text x="0" y="-150">機頭</text></g>'}
     ${parts.join('')}
     ${motorEls}
     ${batt}
     ${cage}
+  </svg>`;
+}
+
+/** 固定翼與直升機的俯視圖（零件位置依真實構造手動排列）。 */
+function singleSvg(model, opts, st, size) {
+  const g = (id, inner, cls = '') => `<g class="part ${cls} ${st(id)}" data-part="${id}">${inner}</g>`;
+  const m = motorPositions(model, 0)[0];
+  const s = (opts.motorState ?? {})[0] ?? {};
+  const motorEl = (r, propEl) => `<g class="motor-wrap" data-motor="0">
+      ${g('motors', `<circle cx="${m.x}" cy="${m.y}" r="${r}"/>`)}
+      ${s.spinning ? `<g class="spin ${s.actualDir === 'CCW' ? 'ccw' : 'cw'}" style="transform-origin:${m.x}px ${m.y}px"><line x1="${m.x - 14}" y1="${m.y}" x2="${m.x + 14}" y2="${m.y}"/></g>` : ''}
+      ${propEl}
+      ${opts.showDirs ? arcArrow(m.x, m.y, 22, s.actualDir ?? m.dir, `dir ${(s.actualDir ?? m.dir).toLowerCase()} ${s.wrong ? 'wrong' : ''}`) : ''}
+      ${opts.labels !== false ? `<text class="mlabel" x="${m.x}" y="${m.y + 4}">${m.num}</text>` : ''}
+    </g>`;
+  const parts = [];
+  if (model.layout === 'plane') {
+    parts.push(g('frame', '<path d="M-13,-142 Q0,-160 13,-142 L7,150 L-7,150 Z"/>'));
+    parts.push(g('gear', '<circle cx="0" cy="-122" r="5"/><circle cx="-32" cy="20" r="6"/><circle cx="32" cy="20" r="6"/>'));
+    parts.push(g('battery', '<rect x="-10" y="-116" width="20" height="48" rx="4"/>', 'battery'));
+    parts.push(g('esc', '<rect x="-8" y="-136" width="16" height="12" rx="2"/>'));
+    parts.push(g('wings', '<path d="M-178,-38 L178,-38 L172,12 L-172,12 Z"/><path d="M-178,0 L-110,0 L-110,12 L-172,12 Z"/><path d="M178,0 L110,0 L110,12 L172,12 Z"/>'));
+    parts.push(g('tail', '<path d="M-66,118 L66,118 L60,146 L-60,146 Z"/><rect x="-2" y="104" width="4" height="46" rx="2"/>'));
+    parts.push(g('fc', '<rect x="-10" y="20" width="20" height="20" rx="3"/><path class="arrow" d="M0,24 L5,31 L-5,31 Z"/>'));
+    parts.push(g('gps', '<circle cx="0" cy="54" r="8"/>'));
+    parts.push(g('rx', '<rect x="-6" y="68" width="12" height="8" rx="2"/>'));
+    parts.push(g('servos', '<rect x="-108" y="-24" width="12" height="8" rx="2"/><rect x="96" y="-24" width="12" height="8" rx="2"/><rect x="-14" y="96" width="9" height="7" rx="2"/><rect x="5" y="96" width="9" height="7" rx="2"/>'));
+    parts.push(g('airspeed', '<rect x="150" y="-56" width="5" height="16" rx="2"/>'));
+    parts.push(motorEl(10, g('props', `<rect x="${m.x - 52}" y="${m.y - 14}" width="104" height="6" rx="3"/>`, 'prop')));
+  } else {
+    parts.push(g('props', '<circle cx="0" cy="0" r="150"/><rect x="-150" y="-4" width="300" height="8" rx="4"/>', 'prop'));
+    parts.push(g('boom', '<rect x="-3" y="48" width="6" height="116" rx="3"/><path d="M-3,130 L-26,150 L-22,156 L-3,140 Z"/>'));
+    parts.push(g('tail', '<rect x="-14" y="146" width="6" height="26" rx="2"/><rect x="2" y="150" width="14" height="6" rx="2"/>'));
+    parts.push(g('frame', '<rect x="-20" y="-52" width="40" height="104" rx="8"/>'));
+    parts.push(g('battery', '<rect x="-12" y="-46" width="24" height="34" rx="4"/>', 'battery'));
+    parts.push(g('esc', '<rect x="-17" y="36" width="12" height="12" rx="2"/>'));
+    parts.push(g('fc', '<rect x="4" y="36" width="13" height="13" rx="2"/><path class="arrow" d="M10.5,38 L14,43 L7,43 Z"/>'));
+    parts.push(g('rx', '<rect x="-5" y="70" width="10" height="8" rx="2"/>'));
+    parts.push(g('gps', '<circle cx="0" cy="96" r="7"/>'));
+    parts.push(motorEl(9, ''));
+    parts.push(g('head', '<circle cx="0" cy="0" r="14"/><circle cx="0" cy="0" r="6"/>'));
+    parts.push(g('servos', [0, 120, 240].map((a) => { const r = (a * Math.PI) / 180; return `<rect x="${(Math.sin(r) * 22 - 5).toFixed(1)}" y="${(-Math.cos(r) * 22 - 4).toFixed(1)}" width="10" height="8" rx="2"/>`; }).join('')));
+    parts.push(g('canopy', '<path d="M-20,-52 Q-18,-100 0,-112 Q18,-100 20,-52 Z"/>'));
+  }
+  return `<svg class="drone-svg" viewBox="-185 -180 370 360" width="${size}" height="${size}" role="img" aria-label="${model.name} 俯視圖">
+    ${model.layout === 'plane' ? '<g class="front-mark"><path d="M-140,-176 L-148,-162 L-132,-162 Z"/><text x="-140" y="-150">機頭</text></g>' : '<g class="front-mark"><path d="M0,-176 L-8,-162 L8,-162 Z"/><text x="0" y="-150">機頭</text></g>'}
+    ${parts.join('')}
   </svg>`;
 }
 

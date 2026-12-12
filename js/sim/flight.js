@@ -40,14 +40,15 @@ export function createSim(model, design, massG, opts = {}) {
     throttle: new ThrottleControl(0),
     armed: false, crashed: false, crashReason: '',
     soc: 1, mAh: 0, time: 0, maxSpeed: 0,
-    altHold: opts.altHold ?? model.firmware !== 'betaflight',
+    altHold: model.wing ? false : opts.altHold ?? model.firmware !== 'betaflight',
     acro: false, // 手動（Acro／Rate）模式：搖桿控制角速度，放開不會自動回正
     wind: makeWind(opts.wind ?? false, opts.windSeed ?? 1),
     mode: 'hover', // hover | transition | fw
     telemetry: { voltage: 0, current: 0, thrustG: 0, sag: 0 },
     k: (model.sim?.drag ?? 0.5) * 0.33,
   };
-  if (opts.flightMode) setFlightMode(sim, opts.flightMode);
+  if (model.wing) sim.mode = 'fw'; // 固定翼：一開始就在跑道上，以飛行路徑模型計算
+  else if (opts.flightMode) setFlightMode(sim, opts.flightMode);
   if (vt) {
     sim.pusher = { motor: MOTORS[vt.pusher], prop: PROPS[vt.pusherProp] };
   }
@@ -74,7 +75,7 @@ export function flightModeOf(sim) {
 /** 切換飛行模式。飛行中切換時調整油門，避免高度突然掉落或暴衝。 */
 export function setFlightMode(sim, id) {
   if (!FLIGHT_MODES.some((m) => m.id === id)) return '未知的飛行模式';
-  if (sim.mode !== 'hover') return '固定翼／轉換中只能用 FBWB 模式';
+  if (sim.mode !== 'hover') return sim.model.wing ? '固定翼使用 FBWA 模式：放開搖桿自動改平' : '固定翼／轉換中只能用 FBWB 模式';
   const was = flightModeOf(sim);
   if (was === id) return FLIGHT_MODES.find((m) => m.id === id).hint;
   if (sim.armed) {
@@ -153,6 +154,7 @@ export function step(sim, input, dt) {
   const cfg = model.sim ?? {};
   const maxAngle = ((cfg.maxAngle ?? 40) * Math.PI) / 180;
   sim.time += dt;
+  if (model.wing) return planeStep(sim, input, dt);
 
   // 姿態
   const resp = Math.min(1, dt * 7);
@@ -269,21 +271,94 @@ export function step(sim, input, dt) {
   return sim;
 }
 
+/**
+ * 固定翼教練機（ArduPlane FBWA 類似）：飛行路徑模型 + 跑道滑跑。
+ * 推力取自動力系統的靜推力，空速接近螺距速度時降到零；地面有滾動摩擦，
+ * 油門收到底時鼻輪煞車。速度超過失速速度後拉桿（pitch < 0）才會離地。
+ */
+function planeStep(sim, input, dt) {
+  const { design, model } = sim;
+  const on = sim.armed && sim.soc > 0;
+  const thr = on ? sim.throttle.value : 0;
+  const op = operatingPoint(design, thr, sim.soc);
+  const v = sim.vel;
+  const hSpeed = Math.hypot(v[0], v[2]);
+  const V = Math.hypot(...v);
+  const onGround = sim.pos[1] <= 0.01;
+  if (onGround) sim.pos[1] = 0;
+  const w = sim.pos[1] > 0.05 ? windAt(sim.wind, sim.time) : [0, 0, 0];
+  const pitchSpeed = (op.rpm / 60) * design.prop.p * 0.0254;
+  const pushN = thr > 0 ? (op.thrustG / 1000) * G * clamp(1 - V / Math.max(1, pitchSpeed), 0, 1) : 0;
+  const Va = Math.max(0.5, V);
+  let gamma = V > 0.2 ? Math.atan2(v[1], Math.max(0.1, hSpeed)) : 0;
+  // FBWA：升降舵搖桿指定爬升角（最多 ±20°），飛控自動調整升力係數；轉彎時補償坡度
+  const gTarget = -input.pitch * (20 * Math.PI / 180);
+  const clMul = (Math.cos(gamma) + clamp((gTarget - gamma) * 2.5, -0.8, 0.8)) / Math.max(0.5, Math.cos(sim.roll));
+  const a = wingAero(sim, Va, 0, clMul);
+  const W = sim.mass * G;
+  let dV = (pushN - a.drag) / sim.mass - G * Math.sin(gamma);
+  if (onGround) {
+    const normal = Math.max(0, W - a.lift);
+    const mu = thr < 0.05 ? 0.25 : 0.04; // 收油門＝煞車
+    dV -= (mu * normal) / sim.mass;
+    sim.roll += (0 - sim.roll) * Math.min(1, dt * 8);
+    // 鼻輪轉向：方向舵（偏航）搖桿；左右副翼也幫忙轉向，方便初學者
+    const steer = clamp(input.yaw + input.roll * 0.5, -1, 1);
+    sim.yaw += steer * (60 * Math.PI / 180) * Math.min(1, 0.2 + V / 3) * dt;
+    sim.stall = false;
+  } else {
+    sim.roll += (input.roll * ((model.sim?.maxAngle ?? 35) * Math.PI / 180) - sim.roll) * Math.min(1, dt * 3);
+    sim.yaw += (a.lift * Math.sin(sim.roll)) / (sim.mass * Va * Math.max(0.2, Math.cos(gamma))) * dt + input.yaw * 0.35 * dt;
+    sim.stall = a.stall;
+  }
+  let dGamma = (a.lift * Math.cos(sim.roll) - W * Math.cos(gamma)) / (sim.mass * Va);
+  if (onGround && dGamma < 0) dGamma = 0;
+  let V2 = Math.max(0, V + dV * dt);
+  if (onGround && V2 < 0.05 && pushN === 0) V2 = 0;
+  gamma = clamp(gamma + dGamma * dt, onGround ? 0 : -1.2, 1.2);
+  const f = forwardVec(sim.yaw);
+  sim.vel = [f[0] * V2 * Math.cos(gamma), V2 * Math.sin(gamma), f[2] * V2 * Math.cos(gamma)];
+  // 機身俯仰：飛行路徑角加上攻角（升力係數越大、機頭越高）
+  const aoa = onGround ? (a.lift > W * 0.6 && input.pitch < 0 ? 0.12 : 0) : clamp((a.cl - 0.25) * 0.15, -0.05, 0.25);
+  sim.pitch = -(gamma + aoa);
+  for (let i = 0; i < 3; i++) sim.pos[i] += (sim.vel[i] + w[i]) * dt;
+
+  if (sim.pos[1] <= 0) {
+    const impact = -sim.vel[1];
+    if (impact > 2.5 || Math.abs(sim.roll) > 0.6) {
+      sim.crashed = true; sim.armed = false;
+      sim.crashReason = impact > 2.5 ? `落地太重（下降率 ${impact.toFixed(1)} m/s）` : '翼尖觸地翻覆';
+    }
+    sim.pos[1] = 0;
+    if (sim.vel[1] < 0) sim.vel[1] = 0;
+  }
+
+  // 空速越快螺旋槳負載越輕，電流隨推力一起下降（粗略近似）
+  const base = design.avionicsA ?? 0.3;
+  const current = on ? base + (op.batteryA - base) * (0.35 + 0.65 * clamp(1 - V / Math.max(1, pitchSpeed), 0, 1)) : base;
+  sim.mAh += (current * dt * 1000) / 3600;
+  sim.soc = Math.max(0, 1 - sim.mAh / design.battery.mAh);
+  if (sim.soc <= 0) sim.armed = false;
+  sim.maxSpeed = Math.max(sim.maxSpeed, V2);
+  sim.telemetry = { voltage: op.voltage, current, thrustG: (pushN / G) * 1000, sag: op.ocv - op.voltage, liftDuty: thr, cellV: op.voltage / design.battery.cells, speed: V2, hSpeed: V2 * Math.cos(gamma), wind: w, airspeed: V2, stall: sim.stall };
+  return sim;
+}
+
 /** 機翼氣動力：配平在巡航速度平飛，升阻比等於 liftToDrag。 */
-function wingAero(sim, V, elevator) {
-  const vt = sim.model.vtol;
+function wingAero(sim, V, elevator, clMul = 1 - elevator * 0.6) {
+  const vt = sim.model.vtol ?? sim.model.wing;
   const q = 0.5 * RHO * vt.wingAreaM2;
   const clTrim = (sim.mass * G) / (q * vt.cruiseSpeed ** 2);
   const clMax = (sim.mass * G) / (q * vt.stallSpeed ** 2);
   // 類似 FBWB／CRUISE 模式：搖桿置中時自動維持平飛所需升力係數
   const clLevel = (sim.mass * G) / (q * Math.max(1, V) ** 2);
-  let cl = clLevel * (1 - elevator * 0.6);
+  let cl = clLevel * clMul;
   const stall = cl > clMax;
   cl = clamp(cl, -0.3, clMax);
   const cd0 = clTrim / (2 * vt.liftToDrag);
   const kInd = 1 / (2 * vt.liftToDrag * clTrim);
   const cd = cd0 + kInd * cl * cl;
-  return { lift: q * V * V * cl, drag: q * V * V * cd, stall, dragK: (q * cd0 * 3) / sim.mass };
+  return { lift: q * V * V * cl, drag: q * V * V * cd, stall, cl, dragK: (q * cd0 * 3) / sim.mass };
 }
 
 export function toggleTransition(sim) {
