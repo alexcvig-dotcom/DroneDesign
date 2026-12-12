@@ -42,7 +42,16 @@ export function simInstrumentValues(sim) {
 }
 
 // 示範動畫：平滑的轉彎、爬升與下降
-export function demoValues(tSec) {
+export function demoValues(tSec, opts = {}) {
+  if (opts.indoor) {
+    // 室內球場示範（F9A-B）：高度 0.4–2.6 m（籠高 3 m 內），速度 1–4 m/s
+    const roll = 18 * Math.sin(tSec * 0.7) + 4 * Math.sin(tSec * 1.9);
+    const pitch = 10 * Math.sin(tSec * 0.5 + 1);
+    const alt = 1.5 + 0.9 * Math.sin(tSec * 0.35) + 0.2 * Math.sin(tSec * 1.1);
+    const climb = 0.9 * 0.35 * Math.cos(tSec * 0.35) + 0.2 * 1.1 * Math.cos(tSec * 1.1);
+    const heading = ((180 + 160 * Math.sin(tSec * 0.25)) % 360 + 360) % 360;
+    return { roll, pitch, heading, alt, altSource: '示範（室內球場）', climb, speed: 2.5 + 1.5 * Math.sin(tSec * 0.6) };
+  }
   const roll = 25 * Math.sin(tSec * 0.45) + 5 * Math.sin(tSec * 1.3);
   const pitch = 8 * Math.sin(tSec * 0.3 + 1) + 2 * Math.sin(tSec * 1.7);
   const alt = 60 + 45 * Math.sin(tSec * 0.12) + 8 * Math.sin(tSec * 0.5);

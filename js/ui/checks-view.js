@@ -152,7 +152,8 @@ function draw(root, app) {
       <div class="meter"><span>待機電流</span><strong>${build.checks.smoke ? (model.avionicsA).toFixed(2) + ' A' : '—'}</strong></div>
       <div class="meter"><span>限流器</span><strong>${mt.smokeRunning ? '<span class="blink">測試中…</span>' : build.checks.smoke ? '未觸發 ✓' : '—'}</strong></div>
     </div>
-    ${build.checks.smoke ? `<p class="hint">待機電流 ${model.avionicsA.toFixed(2)} A 是馬達不轉時飛控、接收機${model.parts.some((p) => p.cat === 'vtx') ? '、圖傳' : ''}${model.parts.some((p) => p.cat === 'gps') ? '、GPS' : ''}等電子設備的耗電（教學估計值）。若明顯高出很多（例如超過 2 倍）或持續上升，代表可能有短路或零件發熱，應立即斷電檢查。</p>` : ''}
+    ${build.checks.smoke && model.soccerStrict ? `<p class="hint">待機電流 ${model.avionicsA.toFixed(2)} A 怎麼來：馬達不轉時，飛控＋接收機約 0.15 A，加上 LED 燈條 ${model.rules.minLeds + model.rules.rearLeds} 顆亮隊伍單色約 ${((model.rules.minLeds + model.rules.rearLeds) * model.rules.ledMa / 3000).toFixed(2)} A（教學估計值）。LED 全亮白光時會到約 ${((model.rules.minLeds + model.rules.rearLeds) * model.rules.ledMa / 1000 + 0.15).toFixed(1)} A。若沒開 LED 就超過約 1 A，或電流持續上升、有零件發燙，代表可能短路，應立即斷電檢查。</p>` : ''}
+    ${build.checks.smoke && !model.soccerStrict ? `<p class="hint">待機電流 ${model.avionicsA.toFixed(2)} A 是馬達不轉時飛控、接收機${model.parts.some((p) => p.cat === 'vtx') ? '、圖傳' : ''}${model.parts.some((p) => p.cat === 'gps') ? '、GPS' : ''}等電子設備的耗電（教學估計值）。若明顯高出很多（例如超過 2 倍）或持續上升，代表可能有短路或零件發熱，應立即斷電檢查。</p>` : ''}
     <div class="btn-row">
       <button class="btn" data-act="smoke" ${ready.smoke.ok && !mt.smokeRunning ? '' : 'disabled'}>接上限流器並插電</button>
       ${ready.smoke.ok ? '' : '<button class="btn ghost" data-act="gotobuild">前往組裝</button>'}
@@ -174,7 +175,7 @@ function draw(root, app) {
         ${mt.motors.map((m, i) => `<div class="motor-item ${m.verified ? 'done' : ''}">
           <span>M${m.num} · ${posName(m.angle)}${m.level ? (m.level === 'top' ? '（上）' : '（下）') : ''} · ${m.dir}</span>
           ${m.verified ? '<span class="ok">✓</span>' : `
-            <button class="btn small" data-act="spin" data-i="${i}" ${m.spinning ? 'disabled' : ''}>${m.observed ? '再轉一次' : '轉動'}</button>
+            <button class="btn small" data-act="spin" data-i="${i}" ${m.spinning || (model.soccerStrict && !ready.motors.ok) ? 'disabled' : ''}>${m.observed ? '再轉一次' : '轉動'}</button>
             ${m.spinning ? '<button class="btn small ghost" disabled>觀察中…</button>' : m.observed && !m.needsFix ? `<button class="btn small ghost" data-act="ok" data-i="${i}">正確</button><button class="btn small ghost" data-act="wrong" data-i="${i}">相反</button>` : ''}
             ${m.needsFix ? `<button class="btn small warn" data-act="fix" data-i="${i}">反轉方向</button>` : ''}`}
         </div>`).join('')}
@@ -189,12 +190,16 @@ function draw(root, app) {
     ['馬達方向測試通過', build.checks.motors],
     ['加速度計已校正', build.checks.acc],
     ['螺旋槳已安裝且方向正確', build.installed.includes('props')],
-    ['設計計算無過載警告', app.report.warnings.filter((w) => w.key !== 'hover' || !app.report.hover).length === 0],
+    ...(ready.gates
+    ? [['規則合格（FAI F9A-B）', ready.gates.rules.ok], ['電系安全（無過載、電壓足夠）', ready.gates.power.ok]]
+    : [['設計計算無過載警告', app.report.warnings.filter((w) => w.key !== 'hover' || !app.report.hover).length === 0]]),
   ];
   root.querySelector('#preflight').innerHTML = `
     <div class="panel-head"><h3>4. 起飛前檢查</h3>${badge(ready.fly.ok)}</div>
     <ul class="checklist">${items.map(([t, ok]) => `<li class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${t}</li>`).join('')}</ul>
-    ${app.report.warnings.length ? `<p class="warn-box">設計計算機有 ${app.report.warnings.length} 項警告，仍可試飛，但實機可能過熱或損壞。</p>` : ''}
+    ${ready.gates
+    ? (!ready.gates.rules.ok || !ready.gates.power.ok ? `<p class="warn-box">${[ready.gates.rules, ready.gates.power].filter((g) => !g.ok).map((g) => g.reason).join('<br>')}<br>回設計計算機換零件後再試。</p>` : app.report.warnings.length ? `<p class="hint">設計計算機有 ${app.report.warnings.length} 項建議（不影響上場）。</p>` : '')
+    : app.report.warnings.length ? `<p class="warn-box">設計計算機有 ${app.report.warnings.length} 項警告，仍可試飛，但實機可能過熱或損壞。</p>` : ''}
     <div class="btn-row"><button class="btn" data-act="gotosim" ${ready.fly.ok ? '' : 'disabled'}>前往模擬飛行</button>${ready.fly.ok ? '' : `<span class="muted">${ready.fly.reason}</span>`}</div>
     <div class="btn-row export-row"><button class="btn small ghost" data-act="print-check">🖨 列印紙本檢查表（實機用）</button></div>`;
 }
@@ -211,7 +216,9 @@ function drawPowerAcc(root, app) {
   const bx = 60 + Math.max(-40, Math.min(40, level.roll * 6)), by = 60 + Math.max(-40, Math.min(40, level.pitch * 6));
   root.querySelector('#acc').innerHTML = `
     <div class="panel-head"><h3>3. 加速度計校正</h3>${badge(build.checks.acc)}</div>
-    <p>自穩與定高模式靠加速度計判斷「哪邊是下面」。把機體放在水平面上、保持不動再校正（Betaflight：設定頁的 Calibrate Accelerometer；ArduPilot：Accel Calibration）。</p>
+    ${app.model.soccerStrict
+    ? '<p>自穩（Angle）模式靠加速度計判斷「哪邊是下面」，放開搖桿才會自動改平。把整顆球放在水平面上（球籠底部的平面朝下）、保持不動再校正（Betaflight：設定頁的 Calibrate Accelerometer）。這台沒有氣壓計，比賽也禁止自動定高，所以不需要做定高設定。</p>'
+    : '<p>自穩與定高模式靠加速度計判斷「哪邊是下面」。把機體放在水平面上、保持不動再校正（Betaflight：設定頁的 Calibrate Accelerometer；ArduPilot：Accel Calibration）。</p>'}
     ${ready.acc.ok ? '' : `<p class="warn-box">${ready.acc.reason}</p>`}
     <div class="level-row">
       <svg viewBox="0 0 120 120" class="bubble" role="img" aria-label="水平儀，傾斜 ${tilt.toFixed(1)} 度">

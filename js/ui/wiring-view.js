@@ -3,11 +3,14 @@ import { motorLayout } from '../data/models.js';
 import { escProtocol, wireGauge, mainPowerSpec, BURST_FACTOR } from '../cli.js';
 import { posName } from '../quiz.js';
 import { partCardHtml } from './part-card.js';
+import { ledCurrent } from '../build.js';
 
 let selected = null;
 
 export { wireGauge };
 
+// F9A-B：ELRS 接 UART1（CLI serial 0）；後方 LED 接在外圈燈條尾端，單線串接
+const UART_STRICT = { rx: 'UART1（CRSF）＝ CLI serial 0', leds: 'LED_STRIP 腳位 → DIN・5V BEC', rearled: '外圈燈條 DOUT → DIN（串接）' };
 const UART = { rx: 'UART1（CRSF）', vtx: 'UART2（MSP／SmartAudio）', gps: 'UART3（GPS）', rtk: 'UART4（RTK）', cam: '視訊 + 5V', deck: '擴充排針（I²C／SPI）', airspeed: 'I²C', servos: 'PWM 輸出 1–4', winch: 'PWM 輸出 9', chute: 'PWM 輸出 10', pump: 'PWM 輸出 11', radar: 'UART5', canopy: null, leds: 'LED_STRIP 腳位（WS2812）+ 5V', rearled: 'LED_STRIP 串接 + 5V' };
 
 export function render(root, app) {
@@ -58,7 +61,10 @@ function draw(root, app) {
   const chem = CHEMISTRY[b.chem];
   const layout = motorLayout(model);
   const n = layout.length;
-  const periph = model.parts.filter((p) => p.electrical && UART[p.id]);
+  const strict = !!model.soccerStrict;
+  const U = strict ? { ...UART, ...UART_STRICT } : UART;
+  const periph = model.parts.filter((p) => p.electrical && U[p.id]);
+  const led = strict ? ledCurrent(model) : null;
   const H = Math.max(600, 140 + n * 64, 2 * (periph.length * 50 + 110));
   const mainA = r.full.batteryA;
   const pw = mainPowerSpec(model, r);
@@ -91,8 +97,11 @@ function draw(root, app) {
   // 周邊
   periph.forEach((p, i) => {
     const px = 20, py = 20 + i * 50;
-    out.push(`<g class="wbox mini" data-part="${p.id}" role="button" tabindex="0"><rect x="${px}" y="${py}" width="230" height="42" rx="8"/><text class="wline strong" x="${px + 10}" y="${py + 18}">${p.name}</text><text class="wline dim" x="${px + 10}" y="${py + 35}">${UART[p.id]}</text></g>`);
-    out.push(wire(px + 230, py + 21, fcX, fcY + 20 + (i * 70) / Math.max(1, periph.length - 1), 'data'));
+    out.push(`<g class="wbox mini" data-part="${p.id}" role="button" tabindex="0"><rect x="${px}" y="${py}" width="230" height="42" rx="8"/><text class="wline strong" x="${px + 10}" y="${py + 18}">${p.name}</text><text class="wline dim" x="${px + 10}" y="${py + 35}">${U[p.id]}</text></g>`);
+    // F9A-B 的後方 LED 串在外圈燈條後面（單線），不是另一條線回飛控
+    const chainFrom = strict && p.id === 'rearled' ? periph.findIndex((q) => q.id === 'leds') : -1;
+    if (chainFrom >= 0) out.push(`<g class="wire data"><path d="M${px + 215},${20 + chainFrom * 50 + 42} L${px + 215},${py}"/><text x="${px + 236}" y="${py + 2}">DOUT→DIN</text></g>`);
+    else out.push(wire(px + 230, py + 21, fcX, fcY + 20 + (i * 70) / Math.max(1, periph.length - 1), 'data', strict && p.id === 'leds' ? `5V ${led.fullA.toFixed(1)} A` : ''));
   });
 
   // 馬達
@@ -103,7 +112,7 @@ function draw(root, app) {
     const label = `M${m.num} ${m.center ? (model.layout === 'heli' ? '主旋翼（齒輪減速）' : '機頭拉力') : posName(m.angle)}${m.level ? (m.level === 'top' ? '上' : '下') : ''}`;
     out.push(`<g class="wbox motor ${motorOk ? '' : 'bad'}" data-part="${model.parts.find((p) => p.id === 'motors') ? 'motors' : ''}"><circle cx="${mx + 30}" cy="${yy}" r="22"/><text class="wtitle" x="${mx + 30}" y="${yy + 5}" text-anchor="middle">M${m.num}</text>
       <text class="wline" x="${mx + 62}" y="${yy - 4}">${label}・${m.dir}</text>
-      <text class="wline dim" x="${mx + 62}" y="${yy + 14}">${design.motor.kv}KV・${r.full.motorA.toFixed(1)} A 峰值</text></g>`);
+      <text class="wline dim" x="${mx + 62}" y="${yy + 14}">${strict ? `${design.motor.name.split(' ')[0]}・` : ''}${design.motor.kv}KV・${r.full.motorA.toFixed(1)} A 峰值</text></g>`);
     if (separate) {
       const ex = 560, ey = yy - 14;
       out.push(`<g class="wbox mini ${escOk ? '' : 'bad'}" data-part="esc"><rect x="${ex}" y="${ey}" width="70" height="28" rx="6"/><text class="wline" x="${ex + 10}" y="${ey + 19}">ESC ${m.num}</text></g>`);
@@ -122,8 +131,22 @@ function draw(root, app) {
   root.querySelector('#legend').innerHTML = `
     ${[['power', '主電源（粗實線）'], ['phase', '馬達相線'], ['signal', `電調訊號 ${escProtocol(model, design).name}（虛線）`], ['data', '資料／UART（細線）'], ['bad', '⚠ 超過額定（洋紅點線）']].map(([c, t]) => `<span class="${c}"><svg viewBox="0 0 30 10" aria-hidden="true"><line x1="2" y1="5" x2="28" y2="5"/></svg>${t}</span>`).join('')}
     <p class="hint">主電源：${pw.note}</p>
-    <p class="hint">點選方塊可查看零件說明。接收機 TX 接飛控 RX、RX 接 TX；圖傳天線未接上前不要通電。</p>`;
+    ${strict ? `<p class="hint">LED 供電：外圈 ${model.rules.minLeds} 顆＋後方 ${model.rules.rearLeds} 顆共 ${led.count} 顆 WS2812，全亮白光每顆約 ${model.rules.ledMa} mA，最多約 ${led.fullA.toFixed(2)} A（只亮隊伍單色約 ${led.teamA.toFixed(2)} A）。飛控 5V BEC 至少要能輸出 2 A（接收機與飛控另需約 0.3 A）。資料線只有一條：飛控 LED_STRIP → 外圈 DIN → 外圈 DOUT → 後方 DIN。</p>
+    <p class="hint">點選方塊可查看零件說明。接收機 TX 接飛控 RX、RX 接 TX（UART1）。這台沒有圖傳與攝影機。</p>
+    ${segmentsHtml(model, r, design, pw, led, n)}` : '<p class="hint">點選方塊可查看零件說明。接收機 TX 接飛控 RX、RX 接 TX；圖傳天線未接上前不要通電。</p>'}`;
   drawCard(root, app);
+}
+
+/** F9A-B：分段接線表（手機上比整張圖好讀）。 */
+function segmentsHtml(model, r, design, pw, led, n) {
+  const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 700px)').matches;
+  const seg = (title, rows) => `<section class="wseg-part"><h4>${title}</h4><ul>${rows.map((x) => `<li>${x}</li>`).join('')}</ul></section>`;
+  return `<details class="wseg" ${narrow ? 'open' : ''}><summary>分段接線表（電源／訊號／LED／馬達）</summary>
+    ${seg('① 電源', [`電池 ${design.battery.name} → ${pw.connector}（${pw.awg} AWG）→ ${model.esc.name}`, `滿油門約 ${r.full.batteryA.toFixed(1)} A（短時峰值）`])}
+    ${seg('② 訊號', [`電調 ↔ 飛控：${escProtocol(model, design).name} ×${n}＋電流計（排線）`, 'ELRS 接收機 → 飛控 UART1（CRSF；CLI 為 serial 0）'])}
+    ${seg('③ LED', [`飛控 LED_STRIP → 外圈燈條 DIN（${model.rules.minLeds} 顆）`, `外圈 DOUT → 後方燈 DIN（${model.rules.rearLeds} 顆），單線串接`, `5V BEC 供電：全亮約 ${led.fullA.toFixed(2)} A、隊色約 ${led.teamA.toFixed(2)} A`])}
+    ${seg('④ 馬達', motorLayout(model).map((m) => `M${m.num} ${posName(m.angle)}・${m.dir}・${design.motor.name.split(' ')[0]} ${design.motor.kv}KV・三相線`))}
+  </details>`;
 }
 
 function drawCard(root, app) {

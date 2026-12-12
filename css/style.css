@@ -535,3 +535,33 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin:
 .resources a { color: var(--accent); }
 .undo .btn, .undo .toast-x { white-space: nowrap; flex: 0 0 auto; }
 .undo .toast-x { background: none; border: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+
+/* ---------- F9A-B（soccerStrict）專用樣式：只作用在 F9A-B 產生的元素或 body.m-strict ---------- */
+.tag.rule { color: var(--warn); border-color: rgba(255, 200, 87, .45); }
+.warnings li.advisory { color: var(--warn); }
+.field-err { display: block; min-height: 1em; color: var(--bad); font-size: 12px; }
+body.m-strict input.invalid, body.m-strict textarea.invalid { border-color: var(--bad); box-shadow: 0 0 0 2px rgba(255, 92, 92, .25); }
+.strict-rules tr.info td { color: var(--muted); }
+.strict-rules tr.bad td:first-child { color: var(--bad); font-weight: 600; }
+.mav-notice { border-color: rgba(255, 200, 87, .5); }
+.mav-notice h3 { color: var(--warn); margin: 0 0 6px; }
+body.m-strict #mav-err.mav-warn { display: block; color: var(--bad); font-weight: 600; }
+body.m-strict .mav-pkt.bad { border: 2px solid var(--bad); background: rgba(255, 92, 92, .07); }
+body.m-strict .mav-pkt.bad .mav-pkt-head strong { color: var(--bad); }
+.mav-err-panel { border: 2px solid var(--bad); }
+.wseg { margin-top: 10px; }
+.wseg summary { cursor: pointer; color: var(--accent); }
+.wseg-part h4 { margin: 10px 0 4px; font-size: 14px; }
+.wseg-part ul { margin: 0; padding-left: 20px; }
+.wseg-part li { margin: 3px 0; font-size: 13px; }
+@media (max-width: 600px) {
+  /* 表格改成上下堆疊的卡片 */
+  body.m-strict table.stack thead, body.m-strict .mav-table thead { display: none; }
+  body.m-strict table.stack tr, body.m-strict .mav-table tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+  body.m-strict table.stack td, body.m-strict .mav-table td { display: block; border: 0; padding: 2px 4px; white-space: normal; }
+  body.m-strict table.stack td[data-label]::before { content: attr(data-label) '：'; color: var(--muted); font-size: 12px; }
+  body.m-strict .mav-table td:first-child { white-space: normal; }
+  body.m-strict .cost-grid .table td, body.m-strict .cost-grid .table th { padding: 4px; font-size: 12px; }
+  body.m-strict #model-tags { flex-wrap: wrap; }
+}
+body.m-strict .dirlabel { paint-order: stroke; stroke: #11161d; stroke-width: 4px; stroke-linejoin: round; }

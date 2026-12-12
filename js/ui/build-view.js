@@ -1,6 +1,6 @@
 import { droneSvg } from './drone-svg.js';
 import { install, remove, canInstall, canRemove, partWeight, partQty, assemblyOrder, nextInstallable, nextRemovable, assembleAllButProps, isReadyForChecks, isPropPart } from '../build.js';
-import { formatMass } from '../physics.js';
+import { formatMass, formatPartMass } from '../physics.js';
 import { partCardHtml } from './part-card.js';
 import { costBreakdown, formatNT } from '../cost.js';
 import { downloadText, toCsv, printHtml, esc } from './export.js';
@@ -203,7 +203,7 @@ function draw(root, app) {
       <button data-part="${id}" title="${can.ok ? '' : can.reason}">
         <span class="check">${on ? '✓' : ''}</span>
         <span class="pname">${p.name}${qty > 1 ? ` ×${qty}` : ''}</span>
-        <span class="pw">${formatMass(partWeight(model, p, sel))}</span>
+        <span class="pw">${formatPartMass(model, partWeight(model, p, sel))}</span>
         <span class="pact">${on ? '拆下' : '安裝'}</span>
       </button>
     </li>`;

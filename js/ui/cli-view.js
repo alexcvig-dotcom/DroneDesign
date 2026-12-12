@@ -6,7 +6,9 @@ export function render(root, app) {
   const { model } = app;
   const info = firmwareInfo(model, app.report.design);
   // 舊版存檔的參數沒有範圍資料，重新產生一次才能做輸入檢查
-  if (!app.state.cli || !app.state.cli.params.some((p) => 'min' in p || p.numeric)) app.setCli({ params: generateParams(model, app.report.design, app.report), dirty: false });
+  // F9A-B 舊存檔（small_angle 180、沒有失控保護設定）也重新產生
+  const staleStrict = model.soccerStrict && app.state.cli && !app.state.cli.params.some((p) => p.key === 'failsafe_procedure');
+  if (!app.state.cli || staleStrict || !app.state.cli.params.some((p) => 'min' in p || p.numeric)) app.setCli({ params: generateParams(model, app.report.design, app.report), dirty: false });
   let lines = [`# ${info.title}・${model.name}`, `# ${info.hint}`];
   const hist = [];
   let hIdx = 0;
@@ -26,7 +28,9 @@ export function render(root, app) {
       <div class="panel-head"><h3>由計算機產生的設定</h3><div class="btn-row"><button class="btn small" data-act="copy">複製</button><button class="btn small ghost" data-act="regen">重新產生</button></div></div>
       <p class="scroll-hint">← 設定較寬，可左右捲動 →</p>
       <pre class="config" id="config"></pre>
-      <p class="hint">電池容量、電壓警告、懸停油門與輸出限制都依設計計算機的選擇產生。電調可能過載時會自動加上 <code>motor_output_limit</code>。</p>
+      ${model.soccerStrict
+    ? `<p class="hint">電池容量、電壓警告、輸出限制與馬達磁極數都依設計計算機的選擇產生；ELRS 接在 UART1（CLI 的 <code>serial 0</code>），LED 燈條 ${model.rules.minLeds}＋${model.rules.rearLeds} 顆用 <code>led</code> 指令設定隊伍顏色。CLI 的 <code>diff</code> 只列出設定，要再輸入 <code>save</code> 才會寫入飛控；上面這段給你整段貼上，所以最後附了 save。</p>`
+    : '<p class="hint">電池容量、電壓警告、懸停油門與輸出限制都依設計計算機的選擇產生。電調可能過載時會自動加上 <code>motor_output_limit</code>。</p>'}
     </section>
   </div>
   <section class="panel">

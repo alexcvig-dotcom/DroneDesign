@@ -62,7 +62,9 @@ export function buildScene(model) {
   const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   if (model.rules) {
     const a = soccerArena(model);
-    objs.push({ type: 'arena', x: 0, z: 0, L: a.L, W: a.W, H: a.H }, ...a.rings);
+    objs.push({ type: 'arena', x: 0, z: 0, L: a.L, W: a.W, H: a.H, ...(model.soccerStrict ? { startW: 1 } : {}) }, ...a.rings);
+    // F9A-B：室內體育館，不放樹
+    if (model.soccerStrict) return objs;
     for (let i = 0; i < 50; i++) {
       const x = (r() - 0.5) * 160, z = (r() - 0.5) * 160;
       if (Math.abs(x) < a.W + 6 && Math.abs(z) < a.L / 2 + 6) continue;
@@ -345,14 +347,18 @@ function drawTree(ctx, cam, o, d) {
 }
 
 export function drawWorld(ctx, cam, scene, sim, opts = {}) {
+  const lw = (m, z) => Math.max(1, Math.min(14, (cam.f * m) / z));
+  if (opts.terrain === 'indoor') drawIndoor(ctx, cam, lw);
+  else {
   const tex = getTextures();
   withRoll(ctx, cam, (R) => {
     const yh = drawSky(ctx, cam, tex, R);
     drawGround(ctx, cam, tex, opts.terrain ?? 'grass', R, yh);
   });
-  const lw = (m, z) => Math.max(1, Math.min(14, (cam.f * m) / z));
+  }
 
-  if (sim.model.wing) drawRunway(ctx, cam, lw);
+  if (opts.terrain === 'indoor') { /* 室內球場：不畫起降平台，起飛區畫在底線中央 */ }
+  else if (sim.model.wing) drawRunway(ctx, cam, lw);
   // 起降平台（大小隨機型縮放）
   else {
   const P = Math.min(2, Math.max(0.35, (sim.model.wheelbase / 1000) * 4));
@@ -403,6 +409,45 @@ export function drawWorld(ctx, cam, scene, sim, opts = {}) {
   }
 }
 
+/** 室內體育館（F9A-B）：牆面漸層、木地板與燈光，球場與起飛區另外畫。 */
+function drawIndoor(ctx, cam, lw) {
+  withRoll(ctx, cam, (R) => {
+    const { w, h } = cam;
+    const g = ctx.createLinearGradient(0, h / 2 - R, 0, h / 2 + R);
+    g.addColorStop(0, '#1b2029'); g.addColorStop(0.5, '#3a4250'); g.addColorStop(1, '#222831');
+    ctx.fillStyle = g; ctx.fillRect(w / 2 - R, h / 2 - R, 2 * R, 2 * R);
+  });
+  const S = 14, WALL = 7;
+  ctx.beginPath();
+  if (poly3(ctx, cam, [[-S, 0, -S], [S, 0, -S], [S, 0, S], [-S, 0, S]])) { ctx.fillStyle = '#8a6a48'; ctx.fill(); }
+  // 地板木紋（每 0.5 m 一條）
+  ctx.beginPath(); ctx.strokeStyle = 'rgba(60,40,20,0.35)'; ctx.lineWidth = 1;
+  for (let x = -S; x <= S; x += 0.5) line3(ctx, cam, [x, 0.005, -S], [x, 0.005, S]);
+  ctx.stroke();
+  // 體育館四面牆與天花板燈
+  const walls = [[[-S, 0, -S], [S, 0, -S]], [[S, 0, -S], [S, 0, S]], [[S, 0, S], [-S, 0, S]], [[-S, 0, S], [-S, 0, -S]]];
+  for (const [a, b] of walls) {
+    ctx.beginPath();
+    if (poly3(ctx, cam, [a, b, [b[0], WALL, b[2]], [a[0], WALL, a[2]]])) { ctx.fillStyle = 'rgba(70,78,92,0.85)'; ctx.fill(); }
+  }
+  for (const x of [-4, 4]) for (const z of [-6, 0, 6]) {
+    const c = pt(cam, [x, WALL - 0.2, z]);
+    if (c) { ctx.beginPath(); ctx.fillStyle = 'rgba(255,248,225,0.95)'; ctx.shadowColor = '#fff6d0'; ctx.shadowBlur = 16; ctx.arc(c.x, c.y, Math.max(2, lw(0.35, c.z)), 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
+  }
+}
+
+/** 足球比賽 OSD：比分、本局剩餘時間、隊伍與燈色。 */
+export function drawMatchOsd(ctx, w, h, match) {
+  ctx.save();
+  ctx.font = '700 18px ui-monospace, Menlo, Consolas, monospace';
+  ctx.textAlign = 'center'; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.lineWidth = 3;
+  const t = Math.max(0, match.timeLeft);
+  const s = `${match.teamName}  進球 ${match.score}   ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  ctx.strokeText(s, w / 2, 26); ctx.fillStyle = match.over ? '#ffd166' : '#fff'; ctx.fillText(s, w / 2, 26);
+  if (match.needReturn) { ctx.font = '700 14px ui-monospace, Menlo, Consolas, monospace'; ctx.strokeText('先飛回己方半場（過中線）才能再得分', w / 2, 48); ctx.fillStyle = '#ffd166'; ctx.fillText('先飛回己方半場（過中線）才能再得分', w / 2, 48); }
+  ctx.restore();
+}
+
 /** 固定翼跑道：寬 10 m、長 220 m，沿 +z 方向，起點在原點後方。 */
 function drawRunway(ctx, cam, lw) {
   const W2 = 5, z0 = -15, z1 = 205;
@@ -435,6 +480,12 @@ function drawArena(ctx, cam, a, lw) {
   for (let i = 0; i < 4; i++) line3(ctx, cam, c[i], c[(i + 1) % 4]);
   line3(ctx, cam, [-hx, 0.02, 0], [hx, 0.02, 0]);
   ctx.stroke();
+  // 起飛區（F9A-B：底線中央、寬 ≤ 1 m）：紅隊在 −z、藍隊在 +z
+  if (a.startW) for (const [sgn, col] of [[-1, 'rgba(230,57,70,0.55)'], [1, 'rgba(52,120,246,0.55)']]) {
+    const z0 = sgn * hz, z1 = sgn * (hz - 0.6), x = a.startW / 2;
+    ctx.beginPath();
+    if (poly3(ctx, cam, [[-x, 0.015, z0], [x, 0.015, z0], [x, 0.015, z1], [-x, 0.015, z1]])) { ctx.fillStyle = col; ctx.fill(); }
+  }
   // 圍網：細格線
   ctx.beginPath(); ctx.strokeStyle = 'rgba(30,35,40,0.28)'; ctx.lineWidth = 1;
   const step = a.L > 10 ? 1 : 0.5;
@@ -572,7 +623,7 @@ export function drawDrone(ctx, cam, sim) {
         if (poly3(ctx, cam, merid)) ctx.stroke();
       }
       const ring = Array.from({ length: 40 }, (_, i) => { const t = (i / 40) * Math.PI * 2; return W([Math.cos(t) * RC * 0.97, 0, Math.sin(t) * RC * 0.97]); });
-      ctx.beginPath(); ctx.strokeStyle = 'rgba(255,77,94,0.9)'; ctx.lineWidth = Math.max(1.5, rr * 0.05);
+      ctx.beginPath(); ctx.strokeStyle = sim.ledColor ?? 'rgba(255,77,94,0.9)'; ctx.lineWidth = Math.max(1.5, rr * 0.05);
       ctx.setLineDash([Math.max(1, rr * 0.05), Math.max(2, rr * 0.08)]);
       if (poly3(ctx, cam, ring)) ctx.stroke();
       ctx.setLineDash([]);

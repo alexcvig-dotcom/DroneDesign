@@ -18,6 +18,8 @@ const T = {
   fw: { id: 'fw', text: '定高爬升後轉換成固定翼巡航', where: 'sim' },
   land: { id: 'land', text: '飛行後平穩降落並上鎖', where: 'sim' },
   quiz: { id: 'quiz', text: '測驗拿到 80 分以上', where: 'quiz' },
+  goal: { id: 'goal', text: '開「比賽」以前鋒身分完全穿過對方球門圈，得 1 分', where: 'sim' },
+  goal3: { id: 'goal3', text: '一局 3 分鐘內進 3 球（每次進球後先回己方半場）', where: 'sim' },
 };
 
 const BASE = [T.build, T.smoke, T.motors, T.acc, T.cli];
@@ -25,6 +27,7 @@ const BASE = [T.build, T.smoke, T.motors, T.acc, T.cli];
 /** 機型的任務步驟。 */
 export function tasksFor(model) {
   const fly = (() => {
+    if (model.soccerStrict) return [T.angle, T.goal, T.goal3, T.land];
     if (model.vtol) return [T.hover, T.fw, T.land];
     if (model.wing) return [T.takeoff, T.far, T.wind, T.land];
     if (model.layout === 'heli') return [T.hover, T.angle, T.wind, T.land];
@@ -39,6 +42,7 @@ export function tasksFor(model) {
 
 /** 真實世界作業（模擬做完後的延伸）。 */
 export function homework(model) {
+  if (model.soccerStrict) return `到 ${model.rules.arenaL} × ${model.rules.arenaW} m、籠高 ${model.rules.cageHeightM} m 的室內球場（或用繩子圍出同樣大小、球門圈內徑 ${model.rules.ringInnerCm} cm 掛在 2 m 高），先在模擬器「比賽」模式練習從起飛區出發、穿過對方球門、回己方半場的路線。實機上場前：秤重確認整顆球 ≤ ${model.rules.maxWeightG} g、量直徑能放進 ${(model.rules.cageMm + model.rules.cageTolMm) / 10} cm 的圓、關遙控器確認失控保護會讓馬達停轉、LED 亮出正確的隊伍顏色（前鋒用對方顏色），並準備 3 顆以上充飽的電池（一場三局）。`;
   if (model.rules) return `到 ${model.rules.arena} 的足球場（或用繩子圍出同樣大小的練習區），在模擬器開「競速」依序穿過兩端的球門圈練習得分路線；實機上場前確認失控保護會停止馬達、LED 隊伍顏色正確，並用秤確認整顆球不超過 ${model.rules.maxWeightG} g。`;
   if (model.id === 'race5') return '在空曠場地擺 4 個門，用 Angle 模式飛 5 圈再換 Acro 飛 1 圈，記錄每圈時間，與模擬器的最佳圈速比較，並說明差異來源（風、視訊延遲、搖桿手感）。';
   if (model.firmware === 'betaflight' && model.category !== '微型') return '實機組裝時第一次插電一定要接限流器，拆槳做馬達方向測試。飛完一顆電池後記下實際飛行時間與落地電壓，和設計計算機的估計值比較，差多少？為什麼？';
