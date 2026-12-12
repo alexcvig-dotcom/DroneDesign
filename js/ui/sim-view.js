@@ -1,6 +1,7 @@
 import { createSim, step, arm, toggleTransition, forwardVec, FLIGHT_MODES, flightModeOf, setFlightMode, cycleFlightMode, setWind } from '../sim/flight.js';
 import { makeCamera, buildScene, drawWorld, drawDrone, drawOsd, drawRaceOsd } from '../sim/render.js';
 import { createRace, updateRace, lapTime, nextGateBearing } from '../sim/race.js';
+import { soccerArena, containInArena } from '../sim/arena.js';
 import { mountSticks } from './touch-sticks.js';
 import { fullWeight, designFor } from '../build.js';
 import { SIM_MEDIA } from '../data/media.js';
@@ -94,7 +95,9 @@ export function render(root, app) {
   const design = designFor(model, app.sel);
   const mass = fullWeight(model, app.sel);
   let sim = createSim(model, design, mass);
-  const gates = scene.filter((o) => o.type === 'gate');
+  const gates = scene.filter((o) => o.type === 'gate' || o.type === 'ring');
+  const arena = model.rules ? soccerArena(model) : null;
+  let netMsg = false;
   let race = null;
   const best = loadBest();
   let fpv = false;
@@ -279,6 +282,7 @@ export function render(root, app) {
       const prev = [...sim.pos];
       const wasMode = sim.mode;
       step(sim, input, DT);
+      if (arena && containInArena(sim, arena, model.rules.cageMm / 2000) && !netMsg) { netMsg = true; say('撞到圍網，球籠保護了機體'); setTimeout(() => { netMsg = false; }, 2500); }
       acc -= DT;
       if (wasMode !== sim.mode) { refresh(); app.log(`VTOL 模式：${sim.mode === 'fw' ? '固定翼巡航' : sim.mode === 'transition' ? '轉換中' : '多旋翼'}`); }
       track(DT);

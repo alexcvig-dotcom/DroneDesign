@@ -8,7 +8,7 @@ let selected = null;
 
 export { wireGauge };
 
-const UART = { rx: 'UART1（CRSF）', vtx: 'UART2（MSP／SmartAudio）', gps: 'UART3（GPS）', rtk: 'UART4（RTK）', cam: '視訊 + 5V', deck: '擴充排針（I²C／SPI）', airspeed: 'I²C', servos: 'PWM 輸出 1–4', winch: 'PWM 輸出 9', chute: 'PWM 輸出 10', pump: 'PWM 輸出 11', radar: 'UART5', canopy: null };
+const UART = { rx: 'UART1（CRSF）', vtx: 'UART2（MSP／SmartAudio）', gps: 'UART3（GPS）', rtk: 'UART4（RTK）', cam: '視訊 + 5V', deck: '擴充排針（I²C／SPI）', airspeed: 'I²C', servos: 'PWM 輸出 1–4', winch: 'PWM 輸出 9', chute: 'PWM 輸出 10', pump: 'PWM 輸出 11', radar: 'UART5', canopy: null, leds: 'LED_STRIP 腳位（WS2812）+ 5V', rearled: 'LED_STRIP 串接 + 5V' };
 
 export function render(root, app) {
   root.innerHTML = `<section class="panel">

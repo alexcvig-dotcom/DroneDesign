@@ -104,6 +104,19 @@ code, kbd, pre { font-family: ui-monospace, Menlo, Consolas, monospace; }
 /* 機體 SVG */
 .drone-stage { display: flex; justify-content: center; background: radial-gradient(circle at center, #1d2833, #141b22 70%); border-radius: var(--radius); padding: 8px; }
 .drone-stage svg { max-width: 100%; height: auto; }
+.stage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.stage-tools [hidden] { display: none; }
+.stage-tools .seg-btn { min-height: 34px; padding: 4px 14px; }
+.seg-btn[aria-pressed="true"] { background: var(--accent); color: #062a24; font-weight: 700; }
+.explode { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); flex: 1 1 160px; }
+.explode input { flex: 1; accent-color: var(--accent); }
+.stage3d { position: relative; background: radial-gradient(circle at 50% 40%, #233140, #121820 75%); border-radius: var(--radius); overflow: hidden; touch-action: none; }
+.stage3d canvas.build3d { display: block; cursor: grab; }
+.stage3d canvas.build3d:active { cursor: grabbing; }
+.build3d-labels { position: absolute; inset: 0; pointer-events: none; }
+.build3d-labels span { position: absolute; transform: translate(-50%, -50%); font-size: 12px; white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: rgba(12, 17, 23, .78); border: 1px solid #3b4b5b; color: var(--muted); transition: opacity .2s; }
+.build3d-labels span.on { color: var(--text); border-color: rgba(55, 208, 181, .5); }
+.build3d-labels span.hl { color: #062a24; background: var(--accent); border-color: var(--accent); }
 .drone-svg .part { cursor: pointer; transition: opacity .25s; }
 .drone-svg .part.on rect, .drone-svg .part.on circle, .drone-svg .part.on path { fill: #2c3a48; stroke: #8fb3d1; stroke-width: 1.5; }
 .drone-svg .part.on line { stroke: #6e8aa3; stroke-width: 9; stroke-linecap: round; }
@@ -112,6 +125,12 @@ code, kbd, pre { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .drone-svg .part.ghost rect, .drone-svg .part.ghost circle, .drone-svg .part.ghost path, .drone-svg .part.ghost line { fill: none; stroke: #4a5a6a; stroke-dasharray: 4 4; stroke-width: 1.2; }
 .drone-svg .part.ghost .arm { stroke-width: 1.2; }
 .drone-svg .part.on.prop circle { fill: rgba(170, 200, 230, .12); stroke: rgba(170, 200, 230, .5); }
+.drone-svg .part.cage.on circle, .drone-svg .part.cage.on ellipse { fill: none; stroke: #c9d6e2; stroke-width: 2.5; stroke-opacity: .55; }
+.drone-svg .part.cage.on line { stroke: #c9d6e2; stroke-width: 2.5; stroke-opacity: .55; }
+.drone-svg .part.cage.ghost ellipse { fill: none; stroke: #4a5a6a; stroke-dasharray: 4 4; stroke-width: 1.2; }
+.drone-svg .part.cage { pointer-events: stroke; }
+.drone-svg .part.led.on .ledring { fill: none; stroke: #ff4d5e; stroke-width: 5; stroke-dasharray: 3 6; }
+.drone-svg .part.led.on rect { fill: #ff4d5e; stroke: #ffc1c7; }
 .drone-svg .part.on.battery rect { fill: #3a2f1c; stroke: var(--warn); }
 .drone-svg .part[data-part="motors"].on circle { fill: #22313f; stroke: var(--accent); stroke-width: 2; }
 .drone-svg .part.hl rect, .drone-svg .part.hl circle, .drone-svg .part.hl path { stroke: var(--accent) !important; stroke-width: 3 !important; }
@@ -198,6 +217,9 @@ select { background: var(--panel-2); color: var(--text); border: 1px solid var(-
 .bar-row.bad small { color: var(--bad); }
 .warnings { margin: 12px 0 0; padding-left: 20px; color: var(--bad); }
 .warnings li { margin: 4px 0; }
+.rules { margin-top: 14px; }
+.rules h4 { margin: 0 0 6px; font-size: 14px; }
+.rules tr.bad td { color: var(--bad); }
 .table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
 .table th, .table td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .table th:first-child, .table td:first-child { text-align: left; }
