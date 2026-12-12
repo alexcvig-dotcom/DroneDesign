@@ -4,52 +4,160 @@
 
 import * as THREE from '../vendor/three/three.module.min.js';
 import { motorPositions } from './drone-svg.js';
-import { PROPS } from '../data/catalog.js';
+import { PROPS, BATTERIES } from '../data/catalog.js';
 
 const DUCTED = new Set(['whoop', 'cine3']);
 
-/* ---------- 材質 ---------- */
+/* ---------- 寫實材質（PBR）與程序貼圖 ---------- */
 
-const MAT = {
-  carbon: { color: 0x2b3038, roughness: 0.55, metalness: 0.2 },
-  white: { color: 0xe6eaef, roughness: 0.45, metalness: 0.05 },
-  grey: { color: 0x8e99a6, roughness: 0.5, metalness: 0.3 },
-  metal: { color: 0xa9b2bc, roughness: 0.3, metalness: 0.8 },
-  bell: { color: 0x37d0b5, roughness: 0.35, metalness: 0.6 },
-  pcb: { color: 0x1d5a3c, roughness: 0.6, metalness: 0.1 },
-  pcbBlue: { color: 0x1f3f74, roughness: 0.6, metalness: 0.1 },
-  chip: { color: 0x111418, roughness: 0.4, metalness: 0.2 },
-  battery: { color: 0x3a3f46, roughness: 0.5, metalness: 0.1 },
-  label: { color: 0xf2c14e, roughness: 0.5, metalness: 0.0 },
-  prop: { color: 0x2f6fb0, roughness: 0.4, metalness: 0.0, transparent: true, opacity: 0.92 },
-  propDark: { color: 0x15181c, roughness: 0.35, metalness: 0.2 },
-  orange: { color: 0xe4572e, roughness: 0.5, metalness: 0.0 },
-  lens: { color: 0x4a7fb5, roughness: 0.1, metalness: 0.6 },
-  cage: { color: 0xd8e1ea, roughness: 0.5, metalness: 0.0 },
-  led: { color: 0xff4d5e, roughness: 0.4, metalness: 0.0, emissive: 0xff2236, emissiveIntensity: 0.9 },
-  ledRear: { color: 0xffffff, roughness: 0.4, metalness: 0.0, emissive: 0xffffff, emissiveIntensity: 0.6 },
-  tank: { color: 0xf1f3f5, roughness: 0.3, metalness: 0.0, transparent: true, opacity: 0.85 },
-  parcel: { color: 0xb7864d, roughness: 0.8, metalness: 0.0 },
+// 貼圖只在瀏覽器建立一次並共用；Node 測試環境沒有 document 時略過。
+const TEX = {};
+function canvasTex(key, size, draw, { repeat = 1, srgb = true } = {}) {
+  if (TEX[key]) return TEX[key];
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  t.anisotropy = 4;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return (TEX[key] = t);
+}
+const noise = (g, n, a, w, h) => { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '0,0,0'},${Math.random() * a})`; g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 2); } };
+
+/** 3K 斜紋碳纖維：交錯的纖維束，亮暗隨織向改變（擠出幾何的 UV 以座標單位計，所以 repeat 很小）。 */
+const drawCarbon = (g, n) => {
+  const cell = n / 8;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const warp = (x + y) % 4 < 2;
+    const grd = warp ? g.createLinearGradient(x * cell, 0, (x + 1) * cell, 0) : g.createLinearGradient(0, y * cell, 0, (y + 1) * cell);
+    grd.addColorStop(0, warp ? '#15181c' : '#262b31'); grd.addColorStop(0.5, warp ? '#2c3138' : '#3a4048'); grd.addColorStop(1, warp ? '#15181c' : '#262b31');
+    g.fillStyle = grd; g.fillRect(x * cell, y * cell, cell, cell);
+    g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 0.6;
+    for (let k = 1; k < 6; k++) { g.beginPath(); if (warp) { g.moveTo(x * cell + (k * cell) / 6, y * cell); g.lineTo(x * cell + (k * cell) / 6, (y + 1) * cell); } else { g.moveTo(x * cell, y * cell + (k * cell) / 6); g.lineTo((x + 1) * cell, y * cell + (k * cell) / 6); } g.stroke(); }
+  }
 };
+const carbonTex = () => canvasTex('carbon', 256, drawCarbon, { repeat: 1 / 40 });
+/** 碳管用：圓柱 UV 為 0..1，所以沿周向與長度方向重複數次。 */
+const carbonTubeTex = () => { const t = canvasTex('carbonTube', 256, drawCarbon); if (t) t.repeat.set(3, 8); return t; };
+
+/** 電路板：防焊漆、走線、焊墊與絲印。 */
+const pcbTex = (key, base) => canvasTex(`pcb-${key}`, 256, (g, n) => {
+  g.fillStyle = base; g.fillRect(0, 0, n, n);
+  g.strokeStyle = 'rgba(255,255,255,0.10)'; g.lineWidth = 2;
+  for (let i = 0; i < 26; i++) { const x = Math.random() * n, y = Math.random() * n, l = 20 + Math.random() * 80; g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y); g.lineTo(x + l + 14, y + 14); g.stroke(); }
+  g.fillStyle = '#c9a65a';
+  for (let i = 0; i < 40; i++) g.fillRect(Math.random() * n, Math.random() * n, 5, 3);
+  g.fillStyle = 'rgba(255,255,255,0.75)'; g.font = '10px sans-serif';
+  ['C12', 'R3', 'U1', '5V', 'GND', 'TX1', 'RX1'].forEach((t, k) => g.fillText(t, 12 + k * 34, 20 + (k % 3) * 90));
+}, { repeat: 1 / 30 });
+
+/** 霧面塑膠／泡棉的細微顆粒（粗糙度變化）。 */
+const grainTex = () => canvasTex('grain', 128, (g, n) => { g.fillStyle = '#bbb'; g.fillRect(0, 0, n, n); noise(g, 3000, 0.25, n, n); }, { repeat: 1 / 25, srgb: false });
+
+/** 電池熱縮膜：深色底、色帶與規格文字。 */
+function batteryTex(batt) {
+  const key = `batt-${batt?.id ?? 'x'}`;
+  return canvasTex(key, 512, (g, n) => {
+    const grd = g.createLinearGradient(0, 0, 0, n);
+    grd.addColorStop(0, '#2a2e34'); grd.addColorStop(1, '#16191d');
+    g.fillStyle = grd; g.fillRect(0, 0, n, n);
+    g.fillStyle = '#e4572e'; g.fillRect(0, n * 0.12, n, n * 0.1);
+    g.fillStyle = '#f2c14e'; g.fillRect(0, n * 0.78, n, n * 0.05);
+    g.fillStyle = '#f4f6f8'; g.textAlign = 'center';
+    g.font = `bold ${n * 0.13}px sans-serif`; g.fillText(batt ? `${batt.cells}S ${batt.mAh}mAh` : 'LiPo', n / 2, n * 0.48);
+    g.font = `${n * 0.085}px sans-serif`; g.fillText(batt ? `${batt.C}C  ${batt.chem}  ${(batt.cells * 3.7).toFixed(1)}V` : '', n / 2, n * 0.64);
+    noise(g, 1500, 0.06, n, n);
+  });
+}
+
+// MeshPhysicalMaterial 參數；tex 為程序貼圖名稱
+const MAT = {
+  carbon: { color: 0xffffff, roughness: 0.32, metalness: 0.15, clearcoat: 0.8, clearcoatRoughness: 0.25, tex: 'carbon' },
+  white: { color: 0xeef1f4, roughness: 0.55, metalness: 0.0, tex: 'grain', clearcoat: 0.15 },
+  grey: { color: 0x8e99a6, roughness: 0.38, metalness: 0.85 },
+  metal: { color: 0xc4ccd4, roughness: 0.22, metalness: 1.0 },
+  bell: { color: 0x2fc4a8, roughness: 0.28, metalness: 0.9 },
+  bellDark: { color: 0x2a2e34, roughness: 0.32, metalness: 0.9 },
+  carbonTube: { color: 0xffffff, roughness: 0.3, metalness: 0.15, clearcoat: 0.9, clearcoatRoughness: 0.2, tex: 'carbonTube' },
+  stator: { color: 0xb8733a, roughness: 0.35, metalness: 0.9 },
+  pcb: { color: 0xffffff, roughness: 0.45, metalness: 0.1, clearcoat: 0.5, tex: 'pcbBlack' },
+  pcbBlue: { color: 0xffffff, roughness: 0.45, metalness: 0.1, clearcoat: 0.5, tex: 'pcbBlue' },
+  chip: { color: 0x15181c, roughness: 0.5, metalness: 0.1 },
+  battery: { color: 0xffffff, roughness: 0.38, metalness: 0.0, clearcoat: 0.6, clearcoatRoughness: 0.35 },
+  label: { color: 0xf2c14e, roughness: 0.5, metalness: 0.0 },
+  prop: { color: 0x3a86d4, roughness: 0.18, metalness: 0.0, transmission: 0.35, thickness: 2, clearcoat: 1, transparent: true, opacity: 0.94 },
+  propDark: { color: 0x14171a, roughness: 0.3, metalness: 0.1, clearcoat: 0.9, clearcoatRoughness: 0.2 },
+  orange: { color: 0xe4572e, roughness: 0.6, metalness: 0.0, tex: 'grain', sheen: 0.4 },
+  lens: { color: 0x0b1420, roughness: 0.04, metalness: 0.3, clearcoat: 1, iridescence: 0.6 },
+  cage: { color: 0xdfe6ec, roughness: 0.35, metalness: 0.0, clearcoat: 0.4 },
+  led: { color: 0xff4d5e, roughness: 0.3, metalness: 0.0, emissive: 0xff2236, emissiveIntensity: 1.4 },
+  ledRear: { color: 0xffffff, roughness: 0.3, metalness: 0.0, emissive: 0xffffff, emissiveIntensity: 1 },
+  tank: { color: 0xf1f3f5, roughness: 0.15, metalness: 0.0, transmission: 0.6, thickness: 8, transparent: true, opacity: 0.9 },
+  parcel: { color: 0xb7864d, roughness: 0.9, metalness: 0.0, tex: 'grain' },
+  rubber: { color: 0x101214, roughness: 0.85, metalness: 0.0 },
+};
+const TEX_OF = { carbon: carbonTex, carbonTube: carbonTubeTex, grain: grainTex, pcbBlack: () => pcbTex('black', '#14181c'), pcbBlue: () => pcbTex('blue', '#1d3a6b') };
 const GHOST = new THREE.MeshBasicMaterial({ color: 0x7f97ad, transparent: true, opacity: 0.16, depthWrite: false });
 const GHOST_EDGE = new THREE.LineBasicMaterial({ color: 0x8fb3d1, transparent: true, opacity: 0.35 });
+
+function material(matKey) {
+  const { tex, ...params } = MAT[matKey];
+  const m = new THREE.MeshPhysicalMaterial(params);
+  const t = tex && TEX_OF[tex]?.();
+  if (t) { if (tex === 'grain') m.roughnessMap = t; else m.map = t; }
+  return m;
+}
 
 /* ---------- 幾何小工具 ---------- */
 
 function mesh(geo, matKey) {
-  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(MAT[matKey]));
+  const m = new THREE.Mesh(geo, material(matKey));
+  m.castShadow = true; m.receiveShadow = true;
   m.userData.base = m.material;
   m.userData.emis = m.material.emissive.getHex();
   return m;
 }
+const RB_CACHE = new Map();
+/** 圓角長方體：真實零件的邊緣都有倒角，反光才會像實物。 */
+function roundBoxGeo(w, h, d) {
+  const key = `${w}|${h}|${d}`;
+  if (RB_CACHE.has(key)) return RB_CACHE.get(key).clone();
+  const r = Math.min(3, Math.min(w, h, d) * 0.18);
+  const iw = Math.max(0.01, w / 2 - r), id = Math.max(0.01, d / 2 - r);
+  const sh = new THREE.Shape();
+  sh.moveTo(-iw, -id - r); sh.lineTo(iw, -id - r); sh.quadraticCurveTo(iw + r, -id - r, iw + r, -id);
+  sh.lineTo(iw + r, id); sh.quadraticCurveTo(iw + r, id + r, iw, id + r); sh.lineTo(-iw, id + r);
+  sh.quadraticCurveTo(-iw - r, id + r, -iw - r, id); sh.lineTo(-iw - r, -id); sh.quadraticCurveTo(-iw - r, -id - r, -iw, -id - r);
+  const depth = Math.max(0.01, h - 2 * r * 0.6);
+  const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelThickness: r * 0.6, bevelSize: r * 0.5, bevelSegments: 3, curveSegments: 3 });
+  g.rotateX(-Math.PI / 2); // 擠出方向改為 +y
+  g.translate(0, -depth / 2, 0);
+  // 擠出的形狀尺寸含 bevelSize：縮放回指定大小
+  g.computeBoundingBox();
+  const bb = g.boundingBox, sz = new THREE.Vector3(); bb.getSize(sz);
+  g.scale(w / sz.x, h / sz.y, d / sz.z);
+  g.computeVertexNormals();
+  RB_CACHE.set(key, g);
+  return g.clone();
+}
 function box(w, h, d, mat, x = 0, y = 0, z = 0) {
-  const m = mesh(new THREE.BoxGeometry(w, h, d), mat);
+  const tiny = Math.min(w, h, d) < 1.6;
+  const m = mesh(tiny ? new THREE.BoxGeometry(w, h, d) : roundBoxGeo(w, h, d), mat);
   m.position.set(x, y, z);
   return m;
 }
-function cyl(r, h, mat, x = 0, y = 0, z = 0, seg = 24, rTop = r) {
+function cyl(r, h, mat, x = 0, y = 0, z = 0, seg = 32, rTop = r) {
   const m = mesh(new THREE.CylinderGeometry(rTop, r, h, seg), mat);
   m.position.set(x, y, z);
+  return m;
+}
+/** 兩點間的圓管（大型機的碳管機臂） */
+function tube(a, b, r, mat) {
+  const v = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const m = cyl(r, v.length(), mat, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, 20);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize());
   return m;
 }
 /** 兩點間的長方體（機臂、桿件） */
@@ -63,6 +171,78 @@ function beam(a, b, w, h, mat) {
 function group(...children) {
   const g = new THREE.Group();
   children.forEach((c) => c && g.add(c));
+  return g;
+}
+
+/**
+ * 螺旋槳葉片：從槳轂到槳尖弦長先寬後窄、厚度漸薄，並沿半徑扭轉（槳根攻角大、槳尖小），
+ * 和真實螺旋槳一樣。dir 決定扭轉方向（CW／CCW 槳互為鏡像）。
+ */
+function bladeGeo(len, chord, pitchRatio = 0.8, dir = 1) {
+  const nu = 14, nv = 6;
+  const pos = [], idx = [];
+  for (let side = 0; side < 2; side++) {
+    for (let i = 0; i <= nu; i++) {
+      const t = i / nu;
+      const r = 0.12 + 0.88 * t;
+      const c = chord * (0.55 + 0.9 * Math.sin(Math.PI * Math.min(1, t * 0.9 + 0.08))) * (1 - 0.55 * t * t);
+      const twist = Math.atan(pitchRatio / (Math.PI * r)) * dir;
+      const thick = chord * 0.09 * (1 - 0.7 * t);
+      for (let j = 0; j <= nv; j++) {
+        const u = j / nv - 0.5;
+        const camber = thick * (1 - 4 * u * u) * (side ? -0.25 : 1);
+        const zc = u * c, yc = camber;
+        pos.push(r * len, yc * Math.cos(twist) + zc * Math.sin(twist), -yc * Math.sin(twist) + zc * Math.cos(twist));
+      }
+    }
+  }
+  const row = nv + 1, half = (nu + 1) * row;
+  for (let side = 0; side < 2; side++) for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const a = side * half + i * row + j, b = a + row;
+    if (side) idx.push(a, a + 1, b, b, a + 1, b + 1); else idx.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** 電池：熱縮膜印規格（依目前選擇）＋魔鬼氈束帶＋矽膠線與接頭。 */
+function batteryMesh(w, h, d, sel) {
+  const body = box(w, h, d, 'battery');
+  body.material.color.setHex(0x22262b);
+  const t = batteryTex(BATTERIES[sel?.battery]);
+  // 規格標籤貼在兩側長邊
+  const labels = [-1, 1].map((sx) => {
+    const l = mesh(new THREE.PlaneGeometry(d * 0.86, h * 0.8), 'battery');
+    if (t) l.material.map = t;
+    l.position.set(sx * (w / 2 + 0.05), 0, 0); l.rotation.y = sx * Math.PI / 2;
+    return l;
+  });
+  const strap = box(w + 1.2, h + 1.2, Math.max(4, d * 0.18), 'rubber', 0, 0, d * 0.12);
+  const lead = Math.max(1, Math.min(w, h) * 0.08);
+  return group(body, ...labels, strap,
+    cyl(lead, d * 0.35, 'orange', -w * 0.15, 0, -d * 0.6).rotateX(Math.PI / 2),
+    cyl(lead, d * 0.35, 'chip', w * 0.15, 0, -d * 0.6).rotateX(Math.PI / 2),
+    box(w * 0.5, Math.max(2, h * 0.3), Math.max(3, d * 0.12), 'label', 0, 0, -d * 0.8));
+}
+
+/** 無刷馬達：底座、銅線圈定子（露出部分）、外轉子鐘罩與散熱孔、軸與螺帽。 */
+function motorMesh(r, flip = 1) {
+  const g = group(
+    cyl(r, r * 0.35, 'metal', 0, flip * r * 0.18, 0),
+    cyl(r * 0.82, r * 0.35, 'stator', 0, flip * r * 0.5, 0, 24),
+    cyl(r * 0.95, r * 0.75, r >= 13 ? 'bellDark' : 'bell', 0, flip * r * 1.05, 0),
+    cyl(r * 0.6, r * 0.12, 'chip', 0, flip * r * 1.45, 0),
+    cyl(r * 0.18, r * 0.5, 'metal', 0, flip * r * 1.7, 0, 12),
+  );
+  // 鐘罩上的散熱開口
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2;
+    const v = box(r * 0.28, r * 0.14, r * 0.12, 'chip', Math.cos(a) * r * 0.7, flip * r * 1.43, Math.sin(a) * r * 0.7);
+    v.rotation.y = -a; g.add(v);
+  }
   return g;
 }
 
@@ -118,7 +298,7 @@ export function buildDrone(model, sel) {
     add('mounts', group(...upper.map((m) => group(box(12, 10, 12, 'white', m.x * 0.6, 0, m.z * 0.6), beam([m.x * 0.6, 0, m.z * 0.6], [m.x, 0, m.z], 6, 6, 'white')))), [0, -20, 0]);
   } else {
     const frame = group(
-      ...upper.map((m) => beam([0, 0, 0], [m.x, 0, m.z], big ? 14 : 12, big ? 12 : 5, frameMat)),
+      ...upper.map((m) => (big ? tube([0, 0, 0], [m.x, 0, m.z], 6.5, 'carbonTube') : beam([0, 0, 0], [m.x, 0, m.z], 12, 5, frameMat))),
       box(body * 2, 3, body * 2.6, frameMat, 0, 0, 0),
       box(body * 1.7, 2.5, body * 2.2, frameMat, 0, 26, 0),
       ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => cyl(1.6, 26, 'metal', sx * body * 0.7, 13, sz * body * 0.9, 8)),
@@ -131,7 +311,7 @@ export function buildDrone(model, sel) {
   for (const m of motors) {
     const r = big ? 13 : model.wheelbase < 120 ? 7 : 10;
     const flip = m.lvl < 0 ? -1 : 1;
-    const g = group(cyl(r, r * 0.9, 'metal', 0, flip * r * 0.45, 0), cyl(r * 0.92, r * 0.7, 'bell', 0, flip * r * 1.2, 0), cyl(1.5, r * 0.6, 'metal', 0, flip * r * 1.8, 0, 8));
+    const g = motorMesh(r, flip);
     g.position.set(m.x, m.lvl < 0 ? -4 : 2, m.z);
     add('motors', g, radial(m, 45, flip * 20));
   }
@@ -144,12 +324,12 @@ export function buildDrone(model, sel) {
     const flip = m.lvl < 0 ? -1 : 1;
     const g = new THREE.Group();
     for (let i = 0; i < blades; i++) {
-      const b = box(propR * 0.95, 1.2, Math.max(4, propR * 0.16), propMat, propR * 0.47, 0, 0);
-      b.rotation.x = 0.18 * (m.dir === 'CW' ? 1 : -1);
+      const b = mesh(bladeGeo(propR, Math.max(4, propR * 0.2), (prop?.p ?? 4) / (prop?.d ?? 5), m.dir === 'CW' ? 1 : -1), propMat);
+      b.material.side = THREE.DoubleSide;
       const holder = new THREE.Group(); holder.add(b); holder.rotation.y = (i / blades) * Math.PI * 2 + 0.4;
       g.add(holder);
     }
-    g.add(cyl(r * 0.45, 4, propMat));
+    g.add(cyl(r * 0.45, 4, propMat), cyl(r * 0.25, 3, 'metal', 0, 3, 0, 6));
     g.position.set(m.x, (m.lvl < 0 ? -4 : 2) + flip * (r * 2.2), m.z);
     add('props', g, [0, flip * 90, 0]);
   }
@@ -192,7 +372,7 @@ export function buildDrone(model, sel) {
   // 電池
   if (exists('battery')) {
     const tiny = model.wheelbase < 120;
-    const b = group(box(tiny ? 14 : 36, tiny ? 8 : 22, tiny ? 30 : 58, 'battery'), box(tiny ? 14.5 : 36.5, 3, tiny ? 8 : 14, 'label', 0, 0, 0));
+    const b = batteryMesh(tiny ? 14 : 36, tiny ? 8 : 22, tiny ? 30 : 58, sel);
     b.position.set(0, model.id === 'crazyflie' ? 6 : tiny ? -8 : big ? -24 : 44, 0);
     add('battery', b, [0, model.id === 'crazyflie' ? 70 : tiny || big ? -80 : soccer ? 150 : 105, 0]);
   }
@@ -273,7 +453,7 @@ function buildPlane(add, sel) {
   pg.add(setPos(mesh(new THREE.ConeGeometry(9, 16, 16), 'white').rotateX(-Math.PI / 2), 0, 0, -8));
   add('props', setPos(pg, 0, 4, -176), [0, 0, -90]);
   add('esc', box(14, 8, 26, 'chip', 0, 0, -128), [0, -50, 0]);
-  add('battery', group(box(20, 18, 50, 'battery'), box(20.5, 3, 14, 'label')).translateZ(-80), [0, 0, 0]);
+  add('battery', batteryMesh(20, 18, 50, sel).translateZ(-80), [0, 0, 0]);
   add('fc', group(box(20, 2.5, 22, 'pcb'), box(8, 2, 8, 'chip', 0, 2, 0), box(4, 2, 7, 'orange', 0, 2, -8)).translateY(4).translateZ(10), [0, 60, 0]);
   add('gps', group(cyl(10, 5, 'white', 0, 0, 0)).translateY(18).translateZ(54), [0, 70, 0]);
   add('rx', box(10, 4, 8, 'chip', 0, 4, 70), [-40, 40, 0]);
@@ -289,7 +469,7 @@ function buildHeli(add, sel) {
   add('motors', group(cyl(10, 22, 'metal', 0, 0, 0), cyl(9.5, 8, 'bell', 0, 14, 0), cyl(26, 3, 'white', 0, 24, -26)).translateZ(26), [40, 0, 0]);
   add('esc', box(12, 8, 22, 'chip', -26, -6, 36), [-50, 0, 0]);
   add('fc', group(box(14, 2.5, 14, 'pcb'), box(6, 2, 6, 'chip', 0, 2, 0), box(3, 2, 6, 'orange', 0, 2, -6)).translateX(18).translateY(-20).translateZ(40), [50, -20, 0]);
-  add('battery', group(box(30, 22, 56, 'battery'), box(30.5, 3, 14, 'label')).translateY(-6).translateZ(-36), [0, 0, -90]);
+  add('battery', batteryMesh(30, 22, 56, sel).translateY(-6).translateZ(-36), [0, 0, -90]);
   add('head', group(cyl(2.5, 50, 'metal', 0, 50, 0, 8), cyl(12, 5, 'metal', 0, 34, 0), box(40, 6, 8, 'carbon', 0, 74, 0), box(10, 12, 10, 'metal', 0, 72, 0)), [0, 60, 0]);
   add('servos', group(...[0, 120, 240].map((a) => { const r = (a * Math.PI) / 180; return box(8, 14, 10, 'chip', Math.sin(r) * 24, 18, -Math.cos(r) * 24); })), [0, 30, -30]);
   add('boom', group(cyl(4, 170, 'carbon', 0, 0, 0, 12).rotateX(Math.PI / 2).translateY(0), box(40, 3, 14, 'carbon', 0, 0, 60), box(3, 20, 18, 'carbon', 0, -10, 60)).translateY(14).translateZ(132), [0, 0, 70]);
@@ -305,6 +485,21 @@ function buildHeli(add, sel) {
 }
 
 /* ---------- 視圖 ---------- */
+
+/** 反射用的攝影棚：暗灰牆面加幾塊大柔光箱，金屬與亮面塑膠才有真實的反光。 */
+function studioScene() {
+  const sc = new THREE.Scene();
+  const room = new THREE.Mesh(new THREE.BoxGeometry(100, 60, 100), new THREE.MeshBasicMaterial({ color: 0x3b424b, side: THREE.BackSide }));
+  room.position.y = 20; sc.add(room);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), new THREE.MeshBasicMaterial({ color: 0x1c2026 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -9.9; sc.add(floor);
+  const panel = (w, h, c, x, y, z, ry = 0, rx = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); sc.add(m); };
+  panel(40, 20, 0xffffff, 0, 48, 0, 0, Math.PI / 2);
+  panel(20, 30, 0xfff1dc, 48, 15, 10, -Math.PI / 2);
+  panel(16, 26, 0xcfe6ff, -48, 12, -15, Math.PI / 2);
+  panel(50, 6, 0xffffff, 0, 8, -48, 0);
+  return sc;
+}
 
 /** 地面柔和陰影（放射漸層貼圖） */
 function contactShadow(radius) {
@@ -329,11 +524,24 @@ export function mountBuild3D(container, { onPick } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // 寫實渲染：電影色調映射、攝影棚反射環境、柔和陰影
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.25;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1, 5, 6000);
-  scene.add(new THREE.HemisphereLight(0xdfe9f3, 0x2a2f36, 1.4));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(220, 400, 180); scene.add(sun);
-  const rim = new THREE.DirectionalLight(0x9fd7ff, 0.8); rim.position.set(-300, 120, -260); scene.add(rim);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envRT = pmrem.fromScene(studioScene(), 0.03);
+  scene.environment = envRT.texture;
+  pmrem.dispose();
+  scene.add(new THREE.HemisphereLight(0xdfe9f3, 0x2a2f36, 0.35));
+  const sun = new THREE.DirectionalLight(0xfff4e6, 2.4); sun.position.set(220, 420, 180);
+  sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6; sun.shadow.radius = 4;
+  scene.add(sun, sun.target);
+  const rim = new THREE.DirectionalLight(0x9fd7ff, 0.9); rim.position.set(-300, 120, -260); scene.add(rim);
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.ShadowMaterial({ opacity: 0.32 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
   const orbit = { yaw: 0.75, pitch: 0.55, dist: 620, target: new THREE.Vector3(0, 10, 0) };
   let current = null, shadow = null;
@@ -483,7 +691,7 @@ export function mountBuild3D(container, { onPick } = {}) {
   return {
     /** 換機型或螺旋槳時重建；其他狀態只改材質 */
     setModel(model, sel) {
-      const key = `${model.id}|${PROPS[sel?.prop ?? model.defaults.prop]?.blades}`;
+      const key = `${model.id}|${sel?.prop ?? model.defaults.prop}|${sel?.battery ?? model.defaults.battery}`;
       if (current?.key === key) return;
       if (current) { scene.remove(current.root); disposeTree(current.root); }
       if (shadow) scene.remove(shadow);
@@ -497,6 +705,10 @@ export function mountBuild3D(container, { onPick } = {}) {
       shadow = contactShadow(radius * 1.25);
       shadow.position.y = new THREE.Box3().setFromObject(current.root).min.y - 4;
       scene.add(shadow);
+      // 陰影相機與接影地面依機體大小調整
+      ground.position.y = shadow.position.y + 0.5; ground.scale.setScalar(radius * 4);
+      const sc = sun.shadow.camera, ext = radius * 2.2;
+      sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 10; sc.far = 2000; sc.updateProjectionMatrix();
       orbit.dist = clampDist(radius * 3.4);
       applyExplode(); applyMaterials();
     },
@@ -507,7 +719,7 @@ export function mountBuild3D(container, { onPick } = {}) {
     destroy() {
       alive = false; cancelAnimationFrame(raf); ro.disconnect();
       if (current) disposeTree(current.root);
-      renderer.dispose();
+      envRT.dispose(); renderer.dispose();
       canvas.remove(); labels.remove();
     },
   };

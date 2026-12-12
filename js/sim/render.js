@@ -240,6 +240,76 @@ function pt(cam, p) {
 }
 
 const SHADOW_K = 1 / Math.tan(SUN.el);
+const LIGHT = [Math.sin(SUN.az) * Math.cos(SUN.el), Math.sin(SUN.el), Math.cos(SUN.az) * Math.cos(SUN.el)];
+
+/**
+ * 有光影的立體方塊（機身、電池、機臂）：c 為機身座標中心，ex/ey/ez 為三個半軸向量。
+ * 面法線與太陽方向決定亮度，背對相機的面不畫，遠的面先畫。
+ */
+function shadedBox(ctx, cam, W, c, ex, ey, ez, rgbBase, gloss = 0.25) {
+  const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+  const Wc = W(c);
+  const faces = [];
+  for (const [n, u, v] of [[ex, ey, ez], [ey, ez, ex], [ez, ex, ey]]) {
+    for (const sg of [1, -1]) {
+      const fc = add(c, n, sg);
+      const pts = [add(add(fc, u), v), add(add(fc, u), v, -1), add(add(fc, u, -1), v, -1), add(add(fc, u, -1), v)].map(W);
+      const wc = W(fc);
+      const nw = [wc[0] - Wc[0], wc[1] - Wc[1], wc[2] - Wc[2]];
+      const nl = Math.hypot(...nw) || 1;
+      const toCamV = [cam.pos[0] - wc[0], cam.pos[1] - wc[1], cam.pos[2] - wc[2]];
+      if (nw[0] * toCamV[0] + nw[1] * toCamV[1] + nw[2] * toCamV[2] <= 0) continue;
+      const lam = Math.max(0, (nw[0] * LIGHT[0] + nw[1] * LIGHT[1] + nw[2] * LIGHT[2]) / nl);
+      const d = toCam(cam, wc)[2];
+      faces.push({ pts, k: 0.42 + 0.68 * lam, spec: lam > 0.8 ? (lam - 0.8) * 5 * gloss : 0, d });
+    }
+  }
+  faces.sort((a, b) => b.d - a.d);
+  for (const f of faces) {
+    ctx.beginPath();
+    if (!poly3(ctx, cam, f.pts)) continue;
+    const col = rgbBase.map((v) => Math.min(255, Math.round(v * f.k + 255 * f.spec)));
+    ctx.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`; ctx.fill();
+    ctx.strokeStyle = `rgba(0,0,0,0.25)`; ctx.lineWidth = 0.6; ctx.stroke();
+  }
+}
+/** 有光影的直立圓柱（馬達）：側面分段依法線明暗，頂面加放射漸層反光。 */
+function shadedCyl(ctx, cam, W, base, r, h, rgbBase, gloss = 0.3) {
+  const N = 14;
+  const ring = (y) => Array.from({ length: N }, (_, k) => { const a = (k / N) * Math.PI * 2; return [base[0] + Math.cos(a) * r, base[1] + y, base[2] + Math.sin(a) * r]; });
+  const lo = ring(0), hi = ring(h);
+  const Wc = W([base[0], base[1] + h / 2, base[2]]);
+  const segs = [];
+  for (let k = 0; k < N; k++) {
+    const k2 = (k + 1) % N;
+    const mid = W([(lo[k][0] + lo[k2][0]) / 2, base[1] + h / 2, (lo[k][2] + lo[k2][2]) / 2]);
+    const nw = [mid[0] - Wc[0], mid[1] - Wc[1], mid[2] - Wc[2]];
+    const tc = [cam.pos[0] - mid[0], cam.pos[1] - mid[1], cam.pos[2] - mid[2]];
+    if (nw[0] * tc[0] + nw[1] * tc[1] + nw[2] * tc[2] <= 0) continue;
+    const nl = Math.hypot(...nw) || 1;
+    const lam = Math.max(0, (nw[0] * LIGHT[0] + nw[1] * LIGHT[1] + nw[2] * LIGHT[2]) / nl);
+    segs.push({ pts: [lo[k], lo[k2], hi[k2], hi[k]].map(W), k: 0.38 + 0.7 * lam + (lam > 0.85 ? gloss : 0) });
+  }
+  for (const sg of segs) {
+    ctx.beginPath();
+    if (!poly3(ctx, cam, sg.pts)) continue;
+    const col = rgbBase.map((v) => Math.min(255, Math.round(v * sg.k)));
+    ctx.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`; ctx.fill();
+  }
+  ctx.beginPath();
+  if (poly3(ctx, cam, hi.map(W))) {
+    const col = rgbBase.map((v) => Math.min(255, Math.round(v * 1.15)));
+    ctx.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`; ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 0.6; ctx.stroke();
+  }
+}
+/** 由 a 到 b 的方形桿件（機臂）。 */
+function shadedBeam(ctx, cam, W, a, b, w, h, rgbBase) {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const L = Math.hypot(...d) || 1;
+  const side = [d[2] / L, 0, -d[0] / L];
+  shadedBox(ctx, cam, W, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], [d[0] / 2, d[1] / 2, d[2] / 2], [0, h / 2, 0], [side[0] * w / 2, 0, side[2] * w / 2], rgbBase, 0.4);
+}
 const SUN_DIR = [Math.sin(SUN.az), Math.cos(SUN.az)];
 
 function groundShadow(ctx, cam, x, z, r, height, alpha) {
@@ -430,48 +500,55 @@ export function drawDrone(ctx, cam, sim) {
     const a = (x.angle * Math.PI) / 180;
     return [Math.sin(a) * rad, 0, Math.cos(a) * rad];
   });
-  // 機臂（碳纖維／塑膠）
-  ctx.lineCap = 'round';
-  for (const p of motors) {
-    const a = pt(cam, W([0, 0, 0])), b = pt(cam, W(p));
-    if (!a || !b) continue;
-    ctx.beginPath(); ctx.strokeStyle = big ? '#d9dde3' : '#1b1f25'; ctx.lineWidth = px(span * 0.07);
-    ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    ctx.beginPath(); ctx.strokeStyle = big ? '#ffffff' : '#3a4049'; ctx.lineWidth = Math.max(1, px(span * 0.02));
-    ctx.moveTo(a.x, a.y - px(span * 0.012)); ctx.lineTo(b.x, b.y - px(span * 0.012)); ctx.stroke();
-  }
-  // 機身與上蓋
+  // 機臂（碳纖維板或白色碳管），有光影的立體桿件
+  for (const p of motors) shadedBeam(ctx, cam, W, [0, 0, 0], p, span * (big ? 0.05 : 0.07), span * (big ? 0.05 : 0.025), big ? [70, 74, 80] : [44, 48, 54]);
+  // 機身：底板、電子疊層（或大型機的白色機殼）與上方電池
   const bw = rad * 0.32, bl = rad * 0.55;
-  fillPoly([[-bw, 0.01, bl], [bw, 0.01, bl], [bw, 0.01, -bl], [-bw, 0.01, -bl]], big ? '#c7ccd3' : '#22262c');
-  fillPoly([[-bw * 0.7, 0.03, bl * 0.8], [bw * 0.7, 0.03, bl * 0.8], [bw * 0.75, 0.03, -bl * 0.6], [-bw * 0.75, 0.03, -bl * 0.6]], big ? '#f2f4f7' : '#e4572e');
+  shadedBox(ctx, cam, W, [0, 0.005, 0], [bw, 0, 0], [0, span * 0.012, 0], [0, 0, bl], big ? [214, 219, 226] : [40, 44, 50]);
+  if (big) shadedBox(ctx, cam, W, [0, span * 0.05, 0], [bw * 0.85, 0, 0], [0, span * 0.04, 0], [0, 0, bl * 0.8], [236, 239, 243], 0.5);
+  else {
+    shadedBox(ctx, cam, W, [0, span * 0.04, 0], [bw * 0.6, 0, 0], [0, span * 0.025, 0], [0, 0, bl * 0.55], [30, 60, 45]);
+    // 電池（熱縮膜深灰＋橘色標籤帶）
+    shadedBox(ctx, cam, W, [0, span * 0.1, -bl * 0.05], [bw * 0.62, 0, 0], [0, span * 0.04, 0], [0, 0, bl * 0.75], [38, 42, 48], 0.5);
+    shadedBox(ctx, cam, W, [0, span * 0.1, bl * 0.25], [bw * 0.64, 0, 0], [0, span * 0.042, 0], [0, 0, bl * 0.08], [228, 87, 46]);
+  }
   // 前方攝影機
   const camPt = pt(cam, W([0, 0.04, bl * 0.9]));
   if (camPt) { ctx.beginPath(); ctx.fillStyle = '#0d0f12'; ctx.arc(camPt.x, camPt.y, px(rad * 0.09), 0, Math.PI * 2); ctx.fill(); ctx.beginPath(); ctx.fillStyle = '#4a7fb5'; ctx.arc(camPt.x, camPt.y, px(rad * 0.04), 0, Math.PI * 2); ctx.fill(); }
-  // 馬達與螺旋槳
+  // 馬達（有光影的圓柱：底座＋鐘罩）與螺旋槳
   const spin = sim.time * 60;
+  const mh = Math.max(0.018, span * 0.07), mrad = rad * 0.11;
+  const blades = sim.design.prop?.blades ?? 2;
   motors.forEach((p, i) => {
-    const mp = pt(cam, W([p[0], 0.03, p[2]]));
-    if (!mp) return;
-    const mr = px(rad * 0.11);
-    const mg = ctx.createRadialGradient(mp.x - mr * 0.3, mp.y - mr * 0.3, mr * 0.1, mp.x, mp.y, mr);
-    mg.addColorStop(0, '#9aa3ad'); mg.addColorStop(1, '#2a2e33');
-    ctx.beginPath(); ctx.fillStyle = mg; ctx.arc(mp.x, mp.y, mr, 0, Math.PI * 2); ctx.fill();
+    shadedCyl(ctx, cam, W, [p[0], 0, p[2]], mrad, mh * 0.45, [150, 158, 168]);
+    shadedCyl(ctx, cam, W, [p[0], mh * 0.45, p[2]], mrad * 0.95, mh * 0.55, big ? [52, 56, 62] : [40, 170, 150], 0.6);
+    const yP = mh * 1.08;
     const pr = rad * 0.46;
     if (sim.armed) {
-      const ring = Array.from({ length: 16 }, (_, k) => { const a = (k / 16) * Math.PI * 2; return W([p[0] + Math.cos(a) * pr, 0.05, p[2] + Math.sin(a) * pr]); });
+      const ring = Array.from({ length: 20 }, (_, k) => { const a = (k / 20) * Math.PI * 2; return W([p[0] + Math.cos(a) * pr, yP, p[2] + Math.sin(a) * pr]); });
       ctx.beginPath();
-      if (poly3(ctx, cam, ring)) { ctx.fillStyle = 'rgba(200,210,220,0.28)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke(); }
-      // 動態模糊的槳葉殘影
+      if (poly3(ctx, cam, ring)) { ctx.fillStyle = big ? 'rgba(40,44,50,0.22)' : 'rgba(60,120,200,0.2)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1; ctx.stroke(); }
+      // 動態模糊的槳葉殘影（扇形）
       const ang = (spin * (i % 2 ? 1 : -1)) % (Math.PI * 2);
-      ctx.beginPath(); ctx.strokeStyle = 'rgba(30,30,30,0.35)'; ctx.lineWidth = px(pr * 0.12);
-      line3(ctx, cam, W([p[0] + Math.cos(ang) * pr, 0.05, p[2] + Math.sin(ang) * pr]), W([p[0] - Math.cos(ang) * pr, 0.05, p[2] - Math.sin(ang) * pr]));
-      ctx.stroke();
+      for (let k = 0; k < blades; k++) {
+        const a0 = ang + (k / blades) * Math.PI * 2;
+        const fan = [W([p[0], yP, p[2]]), ...Array.from({ length: 6 }, (_, q) => { const a = a0 + q * 0.12; return W([p[0] + Math.cos(a) * pr, yP, p[2] + Math.sin(a) * pr]); })];
+        ctx.beginPath(); if (poly3(ctx, cam, fan)) { ctx.fillStyle = big ? 'rgba(20,22,26,0.25)' : 'rgba(40,100,180,0.22)'; ctx.fill(); }
+      }
     } else {
-      const ang = i * 0.7 + 0.4;
-      ctx.beginPath(); ctx.strokeStyle = big ? '#15181c' : '#2f6fb0'; ctx.lineWidth = px(pr * 0.14);
-      line3(ctx, cam, W([p[0] + Math.cos(ang) * pr, 0.05, p[2] + Math.sin(ang) * pr]), W([p[0] - Math.cos(ang) * pr, 0.05, p[2] - Math.sin(ang) * pr]));
-      ctx.stroke();
+      // 靜止的槳葉：根部窄、中段寬、槳尖收窄的葉片形狀
+      for (let k = 0; k < blades; k++) {
+        const a = i * 0.7 + 0.4 + (k / blades) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a), nx = -sa, nz = ca;
+        const prof = [[0.12, 0.05], [0.35, 0.11], [0.7, 0.09], [1, 0.03]];
+        const P = (t, w) => W([p[0] + ca * pr * t + nx * pr * w, yP, p[2] + sa * pr * t + nz * pr * w]);
+        const pts = [...prof.map(([t, w]) => P(t, w)), ...prof.reverse().map(([t, w]) => P(t, -w * 0.7))];
+        ctx.beginPath();
+        if (poly3(ctx, cam, pts)) { ctx.fillStyle = big ? '#17191c' : 'rgba(47,111,176,0.92)'; ctx.fill(); ctx.strokeStyle = big ? '#33373d' : 'rgba(170,205,240,0.8)'; ctx.lineWidth = 0.8; ctx.stroke(); }
+      }
     }
+    const hub = pt(cam, W([p[0], yP, p[2]]));
+    if (hub) { ctx.beginPath(); ctx.fillStyle = '#c9d0d8'; ctx.arc(hub.x, hub.y, Math.max(1, px(mrad * 0.35)), 0, Math.PI * 2); ctx.fill(); }
   });
   // 尾燈：左紅右綠（航行燈慣例）
   const blink = Math.floor(sim.time * 2) % 2 === 0;
@@ -519,17 +596,17 @@ function drawPlane(ctx, cam, sim, W, fillPoly, px) {
   // 水平尾翼（先畫，在機身後方）
   fillPoly([[-S * 0.32, 0.02, -L * 0.42], [S * 0.32, 0.02, -L * 0.42], [S * 0.28, 0.02, -L * 0.55], [-S * 0.28, 0.02, -L * 0.55]], '#e7ebef');
   fillPoly([[-S * 0.32, 0.022, -L * 0.5], [S * 0.32, 0.022, -L * 0.5], [S * 0.28, 0.022, -L * 0.55], [-S * 0.28, 0.022, -L * 0.55]], '#e4572e');
-  // 機身（上下兩片做出厚度）
-  fillPoly([[-0.05, -0.04, L * 0.5], [0.05, -0.04, L * 0.5], [0.06, 0, L * 0.1], [0.03, 0, -L * 0.55], [-0.03, 0, -L * 0.55], [-0.06, 0, L * 0.1]], '#c9d0d8');
-  fillPoly([[-0.045, 0.05, L * 0.45], [0.045, 0.05, L * 0.45], [0.055, 0.06, L * 0.1], [0.02, 0.03, -L * 0.55], [-0.02, 0.03, -L * 0.55], [-0.055, 0.06, L * 0.1]], '#f3f5f7');
-  // 座艙罩
-  fillPoly([[-0.035, 0.08, L * 0.32], [0.035, 0.08, L * 0.32], [0.035, 0.09, L * 0.12], [-0.035, 0.09, L * 0.12]], '#3a5a7a');
+  // 機身：前粗後細的兩段立體方塊（白色泡棉）與座艙罩
+  shadedBox(ctx, cam, W, [0, 0.01, L * 0.22], [0.06, 0, 0], [0, 0.06, 0], [0, 0, L * 0.28], [236, 239, 243], 0.5);
+  shadedBeam(ctx, cam, W, [0, 0.02, -L * 0.06], [0, 0.03, -L * 0.55], 0.06, 0.06, [228, 232, 237]);
+  shadedBox(ctx, cam, W, [0, 0.075, L * 0.24], [0.04, 0, 0], [0, 0.02, 0], [0, 0, L * 0.1], [50, 80, 110], 0.8);
   // 主翼（上單翼，略帶上反角）
   const dih = S * 0.05;
-  fillPoly([[-S, 0.1 + dih, c * 0.45], [0, 0.1, c * 0.55], [S, 0.1 + dih, c * 0.45], [S, 0.1 + dih, -c * 0.45], [0, 0.1, -c * 0.45], [-S, 0.1 + dih, -c * 0.45]], '#f7f8fa');
+  // 左右半翼：有厚度的立體翼面（略帶上反角）
+  for (const sg of [-1, 1]) shadedBox(ctx, cam, W, [sg * S / 2, 0.1 + dih / 2, 0], [sg * S / 2, dih / 2, 0], [0, 0.012, 0], [0, 0, c * 0.47], [246, 247, 249], 0.4);
   // 翼尖色帶與副翼
-  fillPoly([[S * 0.82, 0.101 + dih, c * 0.45], [S, 0.101 + dih, c * 0.45], [S, 0.101 + dih, -c * 0.45], [S * 0.82, 0.101 + dih, -c * 0.45]], '#e4572e');
-  fillPoly([[-S * 0.82, 0.101 + dih, c * 0.45], [-S, 0.101 + dih, c * 0.45], [-S, 0.101 + dih, -c * 0.45], [-S * 0.82, 0.101 + dih, -c * 0.45]], '#e4572e');
+  fillPoly([[S * 0.82, 0.114 + dih * 0.82, c * 0.47], [S, 0.114 + dih, c * 0.47], [S, 0.114 + dih, -c * 0.47], [S * 0.82, 0.114 + dih * 0.82, -c * 0.47]], '#e4572e');
+  fillPoly([[-S * 0.82, 0.114 + dih * 0.82, c * 0.47], [-S, 0.114 + dih, c * 0.47], [-S, 0.114 + dih, -c * 0.47], [-S * 0.82, 0.114 + dih * 0.82, -c * 0.47]], '#e4572e');
   // 垂直尾翼
   fillPoly([[0, 0.03, -L * 0.36], [0, 0.03, -L * 0.55], [0, 0.26, -L * 0.56], [0, 0.24, -L * 0.48]], '#e4572e');
   // 起落架：鼻輪與主輪
@@ -563,15 +640,15 @@ function drawHeli(ctx, cam, sim, W, fillPoly, px) {
     ctx.beginPath(); ctx.strokeStyle = '#2a2d33'; ctx.lineWidth = px(0.012);
     line3(ctx, cam, W([sx, -0.12, 0.17]), W([sx, -0.12, -0.13])); ctx.stroke();
   }
-  // 尾管與尾翼
-  ctx.beginPath(); ctx.strokeStyle = '#1d2026'; ctx.lineWidth = px(0.022);
-  line3(ctx, cam, W([0, 0.02, -0.08]), W([0, 0.03, -R * 1.15])); ctx.stroke();
+  // 尾管（碳管）與尾翼
+  shadedBeam(ctx, cam, W, [0, 0.02, -0.08], [0, 0.03, -R * 1.15], 0.022, 0.022, [38, 42, 48]);
   fillPoly([[-0.06, 0.03, -R * 0.95], [0.06, 0.03, -R * 0.95], [0.05, 0.03, -R * 1.02], [-0.05, 0.03, -R * 1.02]], '#e4572e');
   fillPoly([[0, 0.03, -R * 1.1], [0, 0.03, -R * 1.18], [0, 0.11, -R * 1.2], [0, 0.1, -R * 1.12]], '#e4572e');
-  // 機身與機頭罩
-  fillPoly([[-0.06, -0.06, 0.2], [0.06, -0.06, 0.2], [0.07, -0.05, -0.08], [-0.07, -0.05, -0.08]], '#2b2f36');
-  fillPoly([[-0.055, 0.04, 0.22], [0.055, 0.04, 0.22], [0.065, 0.07, 0.02], [0.04, 0.06, -0.1], [-0.04, 0.06, -0.1], [-0.065, 0.07, 0.02]], '#e4572e');
-  fillPoly([[-0.04, 0.05, 0.2], [0.04, 0.05, 0.2], [0.045, 0.07, 0.1], [-0.045, 0.07, 0.1]], '#22303e');
+  // 主框架（碳纖側板）、電池與機頭罩（立體）
+  shadedBox(ctx, cam, W, [0, -0.03, 0.02], [0.04, 0, 0], [0, 0.04, 0], [0, 0, 0.11], [44, 48, 54]);
+  shadedBox(ctx, cam, W, [0, -0.07, 0.05], [0.03, 0, 0], [0, 0.02, 0], [0, 0, 0.07], [38, 42, 48], 0.5);
+  shadedBox(ctx, cam, W, [0, 0.03, 0.1], [0.055, 0, 0], [0, 0.04, 0], [0, 0, 0.11], [228, 87, 46], 0.6);
+  shadedBox(ctx, cam, W, [0, 0.045, 0.19], [0.04, 0, 0], [0, 0.03, 0], [0, 0, 0.035], [34, 48, 62], 0.9);
   // 主軸與主旋翼
   const top = W([0, 0.16, 0]);
   const base = pt(cam, W([0, 0.06, 0])), tp = pt(cam, top);
