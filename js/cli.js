@@ -281,7 +281,7 @@ export function renderConfig(model, params, opts = {}) {
     return lines.join('\n');
   }
   if (fw === 'betaflight') {
-    lines.push(`# ${model.name} — 由設計計算機產生`, '# diff', 'feature RX_SERIAL', 'feature TELEMETRY', 'serial 1 64 115200 57600 0 115200');
+    lines.push(`# ${model.name} — 由設計計算機產生`, '# diff', 'feature RX_SERIAL', 'feature TELEMETRY', 'serial 0 64 115200 57600 0 115200    # UART1（serial 0）＝ ELRS 接收機（CRSF），與接線圖一致');
     for (const p of params) {
       if (p.key === 'mixer') lines.push(`mixer ${p.value}`);
       else lines.push(`set ${p.key} = ${p.value}${p.comment ? `    # ${p.comment}` : ''}`);

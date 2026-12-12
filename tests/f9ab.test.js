@@ -217,3 +217,20 @@ test('P2-4 解析器輸入檢查找出不合法字元', () => {
   assert.equal(v.ok, false);
   assert.deepEqual(v.bad, ['Z', 'G']);
 });
+
+test('追加：所有 Betaflight 機型的 ELRS 都設在 serial 0（UART1），與接線圖一致', () => {
+  for (const mm of MODELS.filter((x) => x.firmware === 'betaflight')) {
+    const r = designReport(mm, defaultSelection(mm));
+    const cfg = renderConfig(mm, generateParams(mm, r.design, r));
+    assert.match(cfg, /^serial 0 64 /m, mm.id);
+    assert.doesNotMatch(cfg, /^serial 1 /m, mm.id);
+  }
+});
+
+test('追加：F9A-A 規則表的 LED 標為下限（≥），重量等標為上限（≤）', () => {
+  const A = MODEL_BY_ID.f9aa;
+  const by = Object.fromEntries(ruleChecks(A, designFor(A, A.defaults), fullWeight(A, A.defaults)).map((c) => [c.key, c]));
+  assert.match(by.leds.limit, /^≥ 40 顆/);
+  assert.match(by.weight.limit, /^≤ 1200 g/);
+  assert.match(by.cage.limit, /標稱 40 cm.*42 cm/);
+});
