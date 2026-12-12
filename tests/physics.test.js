@@ -28,14 +28,15 @@ test('懸停點推力等於重量', () => {
   assert.ok(Math.abs(h.thrustG - 550) < 2);
 });
 
-test('電調電流檢查：總電流超過額定時發出警告（例：188 A ＞ 180 A）', () => {
+test('電調電流檢查：以單路額定判斷，每路超過 45 A 時發出警告', () => {
   // 以 2306 2450KV 6S 配 6 吋槳讓 4 合 1 45A 電調過載
   const design = { ...fpv, motor: MOTORS.m2306, prop: PROPS.p6035, battery: BATTERIES.b6s1800 };
   const r = analyze(design, 560);
   assert.equal(r.checks.esc.limit, 180);
   assert.ok(r.escTotalA > 180, `總電流 ${r.escTotalA}`);
   assert.equal(r.checks.esc.ok, false);
-  assert.ok(r.warnings.some((w) => w.key === 'esc' && w.text.includes('180 A')));
+  assert.ok(r.checks.esc.perChannel > 45);
+  assert.ok(r.warnings.some((w) => w.key === 'esc' && w.text.includes('單路額定 45 A')));
 });
 
 test('電池 C 值檢查：滿油門電流超過 容量×C 時發出警告', () => {

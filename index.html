@@ -20,7 +20,10 @@
     <div id="stats" class="stats" aria-live="polite"></div>
   </header>
 
-  <nav id="model-picker" class="model-picker" aria-label="選擇機型"></nav>
+  <section id="intro" class="intro" hidden></section>
+
+  <div class="hscroll" id="picker-wrap"><nav id="model-picker" class="model-picker" aria-label="選擇機型"></nav></div>
+  <p class="picker-legend">外框＝目前選擇　✓＝已組裝（不含槳）　★＝練習任務全部完成</p>
 
   <section class="model-head">
     <figure id="model-photo" class="model-photo" hidden></figure>
@@ -28,10 +31,10 @@
       <h2 id="model-name"></h2>
       <p id="model-summary"></p>
     </div>
-    <div id="model-tags" class="tags"></div>
+    <div class="head-actions"><div id="model-tags" class="tags"></div><button id="share" class="btn small ghost" title="複製目前機型與分頁的連結">🔗 複製分享連結</button></div>
   </section>
 
-  <nav id="tabs" class="tabs" role="tablist"></nav>
+  <div class="hscroll" id="tabs-wrap"><nav id="tabs" class="tabs" role="tablist"></nav></div>
   <main id="view" class="view"></main>
 
   <footer class="footer">

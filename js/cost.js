@@ -63,14 +63,14 @@ export function unitPrice(model, part, sel) {
       if (part.id === 'airspeed') return 1200;
       if (part.id === 'deck') return 2500;
       return w >= 30 ? 2500 : 1200;
-    case 'pdb': return 1200;
+    case 'pdb': return part.w <= 25 ? 600 : 1200; // 單獨電源模組較便宜
     case 'esc': return part.id === 'servos' ? 1600 : escPrice(model, part);
     case 'motor': return part.id === 'pusher' ? 2800 : 500;
     default: return 0;
   }
 }
 
-export const COST_GROUPS = { power: '動力（馬達、槳、電調、電池）', avionics: '電子（飛控、接收、影像、定位）', frame: '機構', payload: '酬載與任務設備' };
+export const COST_GROUPS = { power: '動力（馬達、槳、電調、電池、配電／電源模組）', avionics: '電子（飛控、接收、影像、定位）', frame: '機構', payload: '酬載與任務設備' };
 
 function groupOf(part) {
   if (['motor', 'prop', 'esc', 'battery', 'pdb'].includes(part.cat)) return 'power';

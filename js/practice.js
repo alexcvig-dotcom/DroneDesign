@@ -2,7 +2,7 @@
 // 步驟由各分頁回報的事件（app.task(id)）完成。
 
 const T = {
-  build: { id: 'build', text: '把所有零件組裝完成', where: 'build' },
+  build: { id: 'build', text: '組裝螺旋槳以外的所有零件（槳等馬達測試通過後再裝）', where: 'build' },
   smoke: { id: 'smoke', text: '用限流器通過冒煙測試', where: 'checks' },
   motors: { id: 'motors', text: '拆槳做馬達方向測試，找出並反轉接反的馬達', where: 'checks' },
   acc: { id: 'acc', text: '放在水平面上校正加速度計', where: 'checks' },

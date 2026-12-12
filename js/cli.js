@@ -19,14 +19,101 @@ export function safeOutputLimit(design) {
   return Math.floor(lo * 100);
 }
 
-function connectorFor(amps) {
-  if (amps <= 8) return 'PH2.0／BT2.0';
-  if (amps <= 30) return 'XT30';
-  if (amps <= 60) return 'XT60';
-  if (amps <= 90) return 'XT90';
-  return 'AS150';
+/**
+ * 電調協定的單一資料來源：接線圖、CLI 參數都讀這裡，避免各寫各的。
+ * ArduPilot MOT_PWM_TYPE：0=Normal PWM、5=DShot300、6=DShot600（依 ArduPilot 原始碼 AP_MotorsMulticopter 的參數定義）。
+ */
+export const AP_PWM_TYPE = { PWM: 0, DShot300: 5, DShot600: 6 };
+export function escProtocol(model, design) {
+  if (design.motor.brushed) return { name: '有刷 PWM', label: 'PWM 直接驅動有刷馬達', ap: null, bf: null };
+  const name = model.escProtocol ?? (design.prop.d < 3 ? 'DShot300' : 'DShot600');
+  return { name, label: name === 'PWM' ? '一般 PWM（1000–2000 µs）' : `${name} 數位協定`, ap: AP_PWM_TYPE[name], bf: name.toUpperCase() };
 }
+
+/** 主電源接頭的常用連續額定（A）。超過 AS150 時以多組並聯表示。 */
+export const CONNECTORS = [['PH2.0／BT2.0', 8], ['XT30', 30], ['XT60', 60], ['XT90', 90], ['AS150', 150]];
+
+function connectorFor(amps) {
+  const hit = CONNECTORS.find(([, a]) => amps <= a);
+  if (hit) return hit[0];
+  return `AS150 ×${Math.ceil(amps / 150)} 並聯`;
+}
+
+/** 矽膠線線徑（AWG）與常用連續載流（A），以機上短線、通風良好為前提。 */
+export const WIRE_TABLE = [[3, 28], [6, 26], [10, 22], [20, 18], [35, 16], [55, 14], [80, 12], [120, 10], [200, 8], [300, 6], [Infinity, 4]];
+export function wireGauge(amps) {
+  return WIRE_TABLE.find(([a]) => amps <= a)[1];
+}
+
+/** FPV 穿越機的滿油門只是短時爆發，連續選用電流取峰值的 45%；其他機型以滿油門電流選用。 */
+export const BURST_FACTOR = 0.45;
+export function isBurstProfile(model) {
+  return model.firmware === 'betaflight';
+}
+
+/**
+ * 主電源（電池→配電）接頭與線徑建議的單一來源：接線圖、通電檢查都讀這裡。
+ * report 為 designReport 的結果（需要 full.batteryA）。
+ */
+export function mainPowerSpec(model, report) {
+  const peakA = report.full.batteryA;
+  const burst = isBurstProfile(model);
+  const sizingA = burst ? peakA * BURST_FACTOR : peakA;
+  const connector = connectorFor(sizingA);
+  const awg = wireGauge(sizingA);
+  const note = burst
+    ? `滿油門 ${peakA.toFixed(0)} A 只是數秒的短時峰值；以約 ${sizingA.toFixed(0)} A 選用 ${connector}＋${awg} AWG。長時間滿油門會讓接頭過熱。`
+    : `以滿油門 ${peakA.toFixed(0)} A 作為連續電流選用 ${connector}＋${awg} AWG（爬升、抗風時可能長時間大油門）。`;
+  return { peakA, sizingA, burst, connector, awg, note };
+}
+
 export { connectorFor };
+
+/**
+ * 參數的合理範圍（教學用）。min/max 超出就拒絕；ref 為依目前設計算出的值，
+ * 偏離太多（例如電池容量）時接受但警告。
+ */
+export function paramRule(key, value, { cells, chem }) {
+  const k = key.replace(/^Q_M_/, 'MOT_').replace(/^Q_/, '');
+  const v = Number(value);
+  const maxPack = (cells * chem.full + 0.5).toFixed(1);
+  const R = {
+    bat_capacity: { min: 0, max: 50000, ref: v, unit: 'mAh' },
+    BATT_CAPACITY: { min: 0, max: 100000, ref: v, unit: 'mAh' },
+    motor_output_limit: { min: 1, max: 100, unit: '%' },
+    vbat_max_cell_voltage: { min: 370, max: 460, unit: '（0.01 V）' },
+    vbat_warning_cell_voltage: { min: 280, max: 420, unit: '（0.01 V）' },
+    vbat_min_cell_voltage: { min: 250, max: 400, unit: '（0.01 V）' },
+    hover_throttle: { min: 1000, max: 2000, unit: 'µs' },
+    motor_poles: { min: 2, max: 40 },
+    small_angle: { min: 0, max: 180, unit: '°' },
+    MOT_THST_HOVER: { min: 0.125, max: 0.6875, ref: v },
+    MOT_PWM_TYPE: { min: 0, max: 9 },
+    MOT_BAT_VOLT_MAX: { min: 0, max: Number(maxPack), unit: 'V' },
+    MOT_BAT_VOLT_MIN: { min: 0, max: Number(maxPack), unit: 'V' },
+    BATT_LOW_VOLT: { min: 0, max: Number(maxPack), unit: 'V' },
+    BATT_CRT_VOLT: { min: 0, max: Number(maxPack), unit: 'V' },
+    FRAME_CLASS: { min: 0, max: 17 },
+    INS_HNTCH_FREQ: { min: 10, max: 495, unit: 'Hz' },
+    'pm.lowVoltage': { min: 2.5, max: 4.35, unit: 'V' },
+    'pm.criticalLowVoltage': { min: 2.5, max: 4.35, unit: 'V' },
+    'posCtlPid.thrustBase': { min: 0, max: 65535 },
+  }[k];
+  return R ?? (Number.isFinite(v) && String(value).trim() !== '' ? { numeric: true } : null);
+}
+
+/** 檢查使用者輸入的參數值。回傳 { error } 拒絕、{ warn } 接受但警告，或 {}。 */
+export function checkParamValue(p, raw) {
+  const numeric = p.min != null || p.numeric;
+  if (!numeric) return {};
+  const v = Number(raw);
+  if (!Number.isFinite(v) || String(raw).trim() === '') return { error: `${p.key} 必須是數字（收到「${raw}」）` };
+  if (p.min != null && (v < p.min || v > p.max)) return { error: `${p.key} = ${raw} 超出合理範圍 ${p.min}–${p.max}${p.unit ?? ''}，未寫入` };
+  if (p.ref && (v > p.ref * 1.5 || v < p.ref / 1.5)) {
+    return { warn: `警告：${p.key} = ${raw}${p.unit ?? ''} 和目前設計的 ${p.ref}${p.unit ?? ''} 差很多，請確認（例如電池容量要填實際電池的 mAh，否則剩餘電量與低電量保護會不準）` };
+  }
+  return {};
+}
 
 /** 產生參數表：[{ key, value, comment }] */
 export function generateParams(model, design, report) {
@@ -37,13 +124,13 @@ export function generateParams(model, design, report) {
   const limit = safeOutputLimit(design);
   const fw = model.firmware;
   const P = [];
-  const add = (key, value, comment = '') => P.push({ key, value: String(value), comment });
+  const add = (key, value, comment = '') => P.push({ key, value: String(value), comment, ...(paramRule(key, value, { cells, chem }) ?? {}) });
 
   if (fw === 'betaflight') {
-    const small = design.prop.d < 3;
+    const proto = escProtocol(model, design);
     add('mixer', MIXER[model.layout], `${model.motorCount} 軸混控`);
     add('serialrx_provider', 'CRSF', 'ELRS 接收機使用 CRSF 協定');
-    add('motor_pwm_protocol', small ? 'DSHOT300' : 'DSHOT600', '數位電調協定');
+    add('motor_pwm_protocol', proto.bf, '數位電調協定（與接線圖一致）');
     add('dshot_bidir', 'ON', '雙向 DShot：RPM 濾波需要');
     add('motor_poles', design.motor.w < 5 ? 12 : 14, '馬達磁極數');
     add('yaw_motors_reversed', 'OFF', 'OFF＝槳內轉（props in）');
@@ -71,7 +158,8 @@ export function generateParams(model, design, report) {
     add(`${pre}FRAME_CLASS`, cls, { 1: '四軸', 2: '六軸', 4: 'X8 同軸八軸' }[cls]);
     add(`${pre}FRAME_TYPE`, 1, 'X 型');
     const mot = pre ? 'Q_M_' : 'MOT_';
-    add(`${mot}PWM_TYPE`, design.esc.ratingA >= 40 ? 6 : 0, design.esc.ratingA >= 40 ? 'DShot600' : '一般 PWM');
+    const proto = escProtocol(model, design);
+    add(`${mot}PWM_TYPE`, proto.ap, `${proto.ap}＝${proto.name}（與接線圖一致）`);
     add(`${mot}BAT_VOLT_MAX`, (cells * chem.full).toFixed(1), '推力補償上限');
     add(`${mot}BAT_VOLT_MIN`, (cells * chem.empty).toFixed(1), '推力補償下限');
     add(`${mot}THST_HOVER`, hoverThr.toFixed(2), '懸停油門（由計算機估計）');
@@ -98,13 +186,15 @@ export function generateParams(model, design, report) {
   return P;
 }
 
-export function firmwareInfo(model) {
-  return {
+export function firmwareInfo(model, design) {
+  const mAh = design?.battery?.mAh;
+  const info = {
     betaflight: { title: 'Betaflight CLI', prompt: '# ', save: 'save', hint: '輸入 help 查看指令；例：set motor_output_limit = 90' },
-    ardupilot: { title: 'ArduPilot 參數（MAVProxy 風格）', prompt: 'STABILIZE> ', save: 'param save', hint: '輸入 help 查看指令；例：param set BATT_CAPACITY 16000' },
+    ardupilot: { title: 'ArduPilot 參數（MAVProxy 風格）', prompt: 'STABILIZE> ', save: 'param save', hint: `輸入 help 查看指令；例：param set BATT_CAPACITY ${mAh ?? 3300}（這台的電池容量）` },
     crazyflie: { title: 'Crazyflie 參數（cfclient 風格）', prompt: 'cf> ', save: 'param persist', hint: '輸入 help 查看指令；例：param set pm.lowVoltage 3.2' },
     espdrone: { title: 'ESP-Drone 參數控制台', prompt: 'esp> ', save: 'param persist', hint: '輸入 help 查看指令；例：param set stabilizer.controller 1' },
-  }[model.firmware];
+  };
+  return info[model.firmware];
 }
 
 /** 產生完整設定文字（diff 形式）。 */
@@ -170,7 +260,11 @@ export function runCommand(model, state, input) {
       else {
         const p = find(m[1]);
         if (!p) out.push(`###ERROR: 未知的參數 ${m[1]}###`);
-        else { p.value = m[2].trim(); dirty = true; out.push(`${p.key} set to ${p.value}`); }
+        else {
+          const chk = checkParamValue(p, m[2].trim());
+          if (chk.error) out.push(`###ERROR: ${chk.error}###`);
+          else { p.value = m[2].trim(); dirty = true; out.push(`${p.key} set to ${p.value}`); if (chk.warn) out.push(chk.warn); }
+        }
       }
     } else if (h === 'mixer') {
       const p = find('mixer');
@@ -195,7 +289,11 @@ export function runCommand(model, state, input) {
     } else if (sub === 'set') {
       const p = find(rest[1] ?? '');
       if (!p || rest[2] == null) out.push(p ? '語法：param set <名稱> <值>' : `找不到參數 ${rest[1] ?? ''}`);
-      else { p.value = rest[2]; dirty = true; out.push(`${p.key} = ${p.value}`); }
+      else {
+        const chk = checkParamValue(p, rest[2]);
+        if (chk.error) out.push(`錯誤：${chk.error}`);
+        else { p.value = rest[2]; dirty = true; out.push(`${p.key} = ${p.value}`); if (chk.warn) out.push(chk.warn); }
+      }
     } else if (sub === 'diff') {
       out.push(...renderConfig(model, params).split('\n'));
     } else if (sub === 'save' || sub === 'persist') {

@@ -2,6 +2,7 @@ import { droneSvg } from './drone-svg.js';
 import { wiredReversed } from '../build.js';
 import { motorLayout } from '../data/models.js';
 import { operatingPoint } from '../physics.js';
+import { mainPowerSpec } from '../cli.js';
 import { dirName, posName } from '../quiz.js';
 
 let mt = null; // 馬達測試的暫存狀態
@@ -52,6 +53,7 @@ function onClick(e, root, app) {
     return;
   }
   if (act === 'plug') {
+    if (mt.msgBad) { mt.msg = ''; mt.msgBad = false; }
     if (!app.power) {
       if (!app.ready.smoke.ok) return app.toast(app.ready.smoke.reason, 'bad');
       if (!build.checks.smoke) return app.toast('第一次通電必須先接限流器做冒煙測試', 'bad');
@@ -78,7 +80,6 @@ function onClick(e, root, app) {
       level.bad = true;
       level.msg = `校正失敗的示範：機體傾斜 ${tilt.toFixed(1)}° 時校正，飛控會把「歪的」當成水平，自穩模式放開搖桿也會一直往一邊飄。請先放平再校正。`;
       app.log(`ACC 校正被拒：傾斜 ${tilt.toFixed(1)}°`, 'bad');
-      app.toast('機體不水平，不能校正', 'bad');
       return draw(root, app);
     }
     app.setBuild({ ...app.build, checks: { ...app.build.checks, acc: true } });
@@ -90,15 +91,31 @@ function onClick(e, root, app) {
   }
   if (act === 'gotobuild') return app.goto('build');
   if (act === 'gotosim') return app.goto('sim');
-  if (!app.ready.motors.ok && act !== 'reset') return app.toast(app.ready.motors.reason, 'bad');
   const m = mt.motors[i];
-  if (act === 'spin' && !app.power) return app.toast('馬達測試需要插上電池（只接 USB 時電調沒有電，馬達不會轉）', 'bad');
+  // 被擋下的操作一律在面板內顯示原因與下一步，不可靜默
+  if (!app.ready.motors.ok && act !== 'reset') {
+    mt.msg = `M${m?.num ?? ''} 無法轉動：${app.ready.motors.reason}`;
+    mt.msgBad = true;
+    return draw(root, app);
+  }
+  if (act === 'spin' && !app.power) {
+    mt.msg = `M${m.num} 沒有反應：馬達測試需要插上電池（只接 USB 時電調沒有電，馬達不會轉）。請先按下方「插上電池」。`;
+    mt.msgBad = true;
+    return draw(root, app);
+  }
+  mt.msgBad = false;
   if (act === 'spin') {
     app.log(`馬達測試：M${m.num} 以 5% 油門轉動`);
     mt.motors.forEach((x) => { x.spinning = false; });
-    m.spinning = true; m.asked = true;
-    mt.msg = `馬達 ${m.num}（${posName(m.angle)}）正在轉動，應為${dirName(m.dir)}。實際轉向正確嗎？`;
-    timers.push(setTimeout(() => { m.spinning = false; draw(root, app); }, 2500));
+    m.spinning = true; m.asked = true; m.observed = false;
+    mt.msg = `馬達 ${m.num}（${posName(m.angle)}）正在轉動，應為${dirName(m.dir)}。觀察中…轉完後再判斷轉向是否正確。`;
+    timers.push(setTimeout(() => {
+      m.spinning = false; m.observed = true;
+      mt.msg = `馬達 ${m.num} 轉完了。和綠色（應有）箭頭比較，實際轉向正確嗎？`;
+      draw(root, app);
+    }, 2500));
+  } else if ((act === 'ok' || act === 'wrong') && (m.spinning || !m.observed)) {
+    mt.msg = m.spinning ? `馬達 ${m.num} 還在轉，觀察完再判斷。` : `請先按「轉動」觀察馬達 ${m.num}，再判斷方向。`;
   } else if (act === 'ok' || act === 'wrong') {
     const actuallyWrong = m.reversed && !m.fixed;
     if (act === 'ok' && actuallyWrong) mt.msg = `再看仔細：馬達 ${m.num} 的實際轉向和應有方向相反（紅色箭頭）。`;
@@ -106,7 +123,7 @@ function onClick(e, root, app) {
     else if (act === 'ok') { m.verified = true; mt.msg = `馬達 ${m.num} 確認正確。`; }
     else { m.needsFix = true; app.log(`M${m.num} 轉向相反`, 'bad'); mt.msg = `沒錯，馬達 ${m.num} 轉反了。可以在電調設定軟體中反轉方向，或對調任意兩條馬達線。`; }
   } else if (act === 'fix') {
-    m.fixed = true; m.needsFix = false; m.asked = false;
+    m.fixed = true; m.needsFix = false; m.asked = false; m.observed = false;
     app.log(`M${m.num} 已設定反轉（電調方向設定）`);
     mt.msg = `已反轉馬達 ${m.num} 的方向，請再轉一次確認。`;
   }
@@ -133,6 +150,7 @@ function draw(root, app) {
       <div class="meter"><span>待機電流</span><strong>${build.checks.smoke ? (model.avionicsA).toFixed(2) + ' A' : '—'}</strong></div>
       <div class="meter"><span>限流器</span><strong>${mt.smokeRunning ? '<span class="blink">測試中…</span>' : build.checks.smoke ? '未觸發 ✓' : '—'}</strong></div>
     </div>
+    ${build.checks.smoke ? `<p class="hint">待機電流 ${model.avionicsA.toFixed(2)} A 是馬達不轉時飛控、接收機${model.parts.some((p) => p.cat === 'vtx') ? '、圖傳' : ''}${model.parts.some((p) => p.cat === 'gps') ? '、GPS' : ''}等電子設備的耗電（教學估計值）。若明顯高出很多（例如超過 2 倍）或持續上升，代表可能有短路或零件發熱，應立即斷電檢查。</p>` : ''}
     <div class="btn-row">
       <button class="btn" data-act="smoke" ${ready.smoke.ok && !mt.smokeRunning ? '' : 'disabled'}>接上限流器並插電</button>
       ${ready.smoke.ok ? '' : '<button class="btn ghost" data-act="gotobuild">前往組裝</button>'}
@@ -146,20 +164,21 @@ function draw(root, app) {
   mtEl.innerHTML = `
     <div class="panel-head"><h3>2. 馬達方向測試</h3>${badge(build.checks.motors)}</div>
     <p>在韌體的馬達分頁逐一轉動馬達（<strong>螺旋槳必須拆下</strong>），確認轉向和配置圖一致。</p>
-    ${ready.motors.ok ? '' : `<p class="warn-box">${ready.motors.reason}</p>`}
+    ${ready.motors.ok ? '' : `<div class="warn-box block-box"><span>${ready.motors.reason}</span>${blockActions(app)}</div>`}
+    ${ready.motors.ok && !app.power ? '<div class="warn-box block-box"><span>電池未插上：馬達測試需要通電。</span><button class="btn small" data-act="plug">插上電池</button></div>' : ''}
     <div class="motor-test ${ready.motors.ok ? '' : 'disabled'}">
       <div class="drone-stage small">${droneSvg(model, { installed: build.installed, sel: app.sel, size: 280, showDirs: true, motorState })}</div>
       <div class="motor-list">
         ${mt.motors.map((m, i) => `<div class="motor-item ${m.verified ? 'done' : ''}">
           <span>M${m.num} · ${posName(m.angle)}${m.level ? (m.level === 'top' ? '（上）' : '（下）') : ''} · ${m.dir}</span>
           ${m.verified ? '<span class="ok">✓</span>' : `
-            <button class="btn small" data-act="spin" data-i="${i}">轉動</button>
-            ${m.asked ? `<button class="btn small ghost" data-act="ok" data-i="${i}">正確</button><button class="btn small ghost" data-act="wrong" data-i="${i}">相反</button>` : ''}
+            <button class="btn small" data-act="spin" data-i="${i}" ${m.spinning ? 'disabled' : ''}>${m.observed ? '再轉一次' : '轉動'}</button>
+            ${m.spinning ? '<button class="btn small ghost" disabled>觀察中…</button>' : m.observed && !m.needsFix ? `<button class="btn small ghost" data-act="ok" data-i="${i}">正確</button><button class="btn small ghost" data-act="wrong" data-i="${i}">相反</button>` : ''}
             ${m.needsFix ? `<button class="btn small warn" data-act="fix" data-i="${i}">反轉方向</button>` : ''}`}
         </div>`).join('')}
       </div>
     </div>
-    <p class="msg">${mt.msg || '綠色箭頭為應有轉向；轉動後若出現紅色箭頭表示接反。'}</p>`;
+    <p class="msg ${mt.msgBad ? 'bad' : ''}" aria-live="polite">${mt.msg || '綠色箭頭為應有轉向；轉動後若出現紅色箭頭表示接反。'}</p>`;
 
   drawPowerAcc(root, app);
   const items = [
@@ -182,7 +201,7 @@ function drawPowerAcc(root, app) {
   root.querySelector('#power').innerHTML = `
     <div class="panel-head"><h3>電池</h3><span class="badge ${app.power ? 'warn' : ''}">${app.power ? '已插上' : '已拔下'}</span></div>
     <p>冒煙測試通過、拿掉限流器後，才直接插電池。馬達測試與加速度計校正都需要通電；<strong>裝或拆螺旋槳前一定要先拔電池</strong>。</p>
-    <div class="power-plug ${app.power ? 'on' : ''}" aria-hidden="true"><span class="plug-a">XT60</span><span class="plug-gap"></span><span class="plug-b">電池</span></div>
+    <div class="power-plug ${app.power ? 'on' : ''}" aria-hidden="true"><span class="plug-a">${mainPowerSpec(app.model, app.report).connector}</span><span class="plug-gap"></span><span class="plug-b">電池</span></div>
     <div class="btn-row"><button class="btn ${app.power ? 'warn' : ''}" data-act="plug" ${build.checks.smoke ? '' : 'disabled'}>${app.power ? '拔下電池' : '插上電池'}</button>
       ${build.checks.smoke ? '' : '<span class="muted">先完成冒煙測試</span>'}</div>`;
   const tilt = Math.hypot(level.pitch, level.roll);
@@ -206,6 +225,18 @@ function drawPowerAcc(root, app) {
       <button class="btn" data-act="acc" ${ready.acc.ok ? '' : 'disabled'}>校正加速度計</button>
     </div>
     ${level.msg ? `<p class="msg ${level.bad ? 'bad' : ''}">${level.msg}</p>` : ''}`;
+}
+
+/** 馬達測試被擋時的下一步按鈕。 */
+function blockActions(app) {
+  const { build } = app;
+  if (build.installed.includes('props')) {
+    return app.power
+      ? '<button class="btn small warn" data-act="plug">1. 拔下電池</button><button class="btn small ghost" data-act="gotobuild">2. 回組裝頁拆槳</button>'
+      : '<button class="btn small" data-act="gotobuild">回組裝頁拆下螺旋槳</button>';
+  }
+  if (!app.ready.smoke.ok) return '<button class="btn small" data-act="gotobuild">前往組裝</button>';
+  return '';
 }
 
 function badge(ok) { return `<span class="badge ${ok ? 'good' : ''}">${ok ? '通過' : '未完成'}</span>`; }

@@ -6,6 +6,8 @@ import { CHEMISTRY } from './data/catalog.js';
 
 export const RHO = 1.225; // kg/m³ 海平面空氣密度
 export const G = 9.80665;
+/** 負載下每芯最低安全電壓（V）。 */
+export const MIN_CELL_V = 3.0;
 const IN = 0.0254;
 const BLADE_FACTOR = { 2: 1, 3: 1.3, 4: 1.5, 5: 1.62 };
 
@@ -139,9 +141,12 @@ export function analyze(design, massG) {
     hover: { ok: !!hover && hover.throttle <= 0.75, value: hover?.throttle ?? null },
   };
   if (!checks.tw.ok) warnings.push({ key: 'tw', text: `推重比 ${tw.toFixed(2)} 低於此機型建議的 ${checks.tw.limit}:1，操控餘裕不足。` });
-  if (!checks.esc.ok) warnings.push({ key: 'esc', text: `電調過載：滿油門總電流 ${escTotalA.toFixed(0)} A 超過電調額定 ${escLimitA} A（每路 ${escPeakA.toFixed(1)} A ＞ ${esc.ratingA} A）。請換更大電調、較小槳或較低 KV。` });
+  if (!checks.esc.ok) warnings.push({ key: 'esc', text: `電調過載：滿油門每路 ${escPeakA.toFixed(1)} A 超過單路額定 ${esc.ratingA} A。請換更大電調、較小槳或較低 KV。` });
   if (!checks.battC.ok) warnings.push({ key: 'battC', text: `電池放電倍率不足：滿油門需 ${full.batteryA.toFixed(0)} A，但 ${battery.mAh}mAh × ${battery.C}C 只能持續提供 ${battMaxA.toFixed(0)} A，電池會過熱、電壓嚴重下降。` });
   if (!checks.motor.ok) warnings.push({ key: 'motor', text: `馬達過載：每顆滿油門 ${full.motorA.toFixed(1)} A 超過馬達最大 ${motor.maxA} A，馬達會過熱燒毀。` });
+  const vCell = full.voltage / battery.cells;
+  checks.vcell = { ok: vCell >= MIN_CELL_V, value: vCell, limit: MIN_CELL_V };
+  if (!checks.vcell.ok) warnings.push({ key: 'vcell', text: `⚠ 滿油門電壓跌到 ${full.voltage.toFixed(2)} V（每芯 ${vCell.toFixed(2)} V），低於安全門檻 ${MIN_CELL_V.toFixed(1)} V／芯：電池會過度放電、永久損傷甚至膨脹起火，飛控也可能因低壓重開。` });
   if (!hover) warnings.push({ key: 'hover', text: '總推力小於重量，無法起飛。' });
   else if (hover.throttle > 0.75) warnings.push({ key: 'hover', text: `懸停油門 ${(hover.throttle * 100).toFixed(0)}% 過高，建議低於 50–60%。` });
 

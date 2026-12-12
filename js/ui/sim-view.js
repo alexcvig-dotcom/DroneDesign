@@ -6,6 +6,7 @@ import { fullWeight, designFor } from '../build.js';
 import { SIM_MEDIA } from '../data/media.js';
 import { creditHtml } from './credit.js';
 import { mountInstruments, simInstrumentValues } from './instruments.js';
+import { tasksFor, progress } from '../practice.js';
 
 let raf = 0;
 const BEST_KEY = 'dronedesign-race-best';
@@ -45,8 +46,9 @@ export function render(root, app) {
 
   root.innerHTML = `<div class="sim-layout">
     <div class="sim-main">
-      <div class="sim-canvas-wrap"><canvas id="sim" tabindex="0" aria-label="飛行模擬畫面"></canvas>
-        <div class="sim-msg" id="simmsg"></div></div>
+      <div class="sim-canvas-wrap"><canvas id="sim" tabindex="0" aria-label="飛行模擬畫面（點一下後可用鍵盤操作）"></canvas>
+        <div class="sim-msg" id="simmsg"></div>
+        ${COARSE ? '' : '<div class="sim-focus" id="simfocus">點一下畫面，就能用鍵盤（空白鍵解鎖）操作</div>'}</div>
       <section class="panel race-board" id="raceboard" hidden></section>
       <section class="panel sim-inst" aria-label="飛行儀表板">
         <div class="gauges" id="siminst"></div>
@@ -78,6 +80,7 @@ export function render(root, app) {
         <tr><td><kbd>G</kbd>／<kbd>B</kbd></td><td>競速計圈／風</td></tr>
         ${model.vtol ? '<tr><td><kbd>T</kbd></td><td>多旋翼 ⇄ 固定翼轉換</td></tr>' : ''}
       </table>
+      <div class="sim-tasks" id="simtasks" aria-live="polite"></div>
       <div class="telemetry" id="tele"></div>
       <p class="hint" id="modehint"></p>
       ${model.vtol ? '<p class="hint">VTOL：先定高爬升到 10 m 以上再按 T 轉換，空速超過失速速度 1.2 倍後升力馬達停轉。</p>' : ''}
@@ -126,6 +129,20 @@ export function render(root, app) {
       app.log(`降落上鎖：飛行 ${tr.flown.toFixed(0)} 秒、最遠 ${tr.maxDist.toFixed(0)} m、用電 ${Math.round(sim.mAh)} mAh`);
       tr.flown = 0; tr.maxDist = 0;
     }
+  };
+  // 模擬頁內的即時任務進度（不必回任務頁看）
+  const drawTasks = () => {
+    const done = app.state.tasks ?? {};
+    const list = tasksFor(model).filter((t) => t.where === 'sim');
+    const p = progress(model, done);
+    const timer = { hover: ['althold', 20], angle: ['angle', 20] };
+    root.querySelector('#simtasks').innerHTML = `<span class="muted">飛行任務（全部 ${p.done}/${p.total}）</span><ol>${list.map((t) => {
+      const tm = timer[t.id];
+      const extra = !done[t.id] && tm ? ` <span class="tk-time">${Math.min(tm[1], tr.air[tm[0]]).toFixed(0)}/${tm[1]} 秒</span>`
+        : !done[t.id] && t.id === 'wind' ? ` <span class="tk-time">${Math.min(30, tr.windAir).toFixed(0)}/30 秒</span>`
+          : !done[t.id] && t.id === 'far' ? ` <span class="tk-time">最遠 ${tr.maxDist.toFixed(0)}/100 m</span>` : '';
+      return `<li class="${done[t.id] ? 'ok' : ''}">${done[t.id] ? '✓ ' : ''}${t.text}${extra}</li>`;
+    }).join('')}</ol>`;
   };
   const reset = () => {
     tr = { air: { althold: 0, angle: 0, acro: 0 }, windAir: 0, flown: 0, maxDist: 0, crashed: false };
@@ -188,6 +205,8 @@ export function render(root, app) {
       return;
     }
     if (!down || e.repeat) return;
+    // 焦點在按鈕上時，空白鍵交給按鈕本身，避免「按鈕＋解鎖」重複觸發
+    if (e.code === 'Space' && e.target.closest?.('button, a, select')) return;
     const map = { Space: 'arm', KeyV: 'view', KeyH: 'mode', KeyR: 'reset', KeyX: 'cut', KeyT: 'trans', KeyG: 'race', KeyB: 'wind' };
     if (map[e.code] && (map[e.code] !== 'trans' || model.vtol)) { e.preventDefault(); actions[map[e.code]](); }
   };
@@ -200,8 +219,8 @@ export function render(root, app) {
 
   root.addEventListener('click', (e) => {
     const m = e.target.closest('[data-mode]')?.dataset.mode;
-    if (m) { say(setFlightMode(sim, m)); logMode(); refresh(); canvas.focus(); return; }
-    const a = e.target.closest('[data-act]')?.dataset.act; if (a) { actions[a](); canvas.focus(); }
+    if (m) { say(setFlightMode(sim, m)); logMode(); refresh(); canvas.focus({ preventScroll: true }); return; }
+    const a = e.target.closest('[data-act]')?.dataset.act; if (a) { actions[a](); canvas.focus({ preventScroll: true }); }
   });
   const sticks = mountSticks(root.querySelector('.sim-canvas-wrap'), {
     getThrottle: () => sim.throttle.value,
@@ -212,16 +231,26 @@ export function render(root, app) {
   const thr = root.querySelector('#thr');
   thr.addEventListener('input', () => sim.throttle.set(thr.value / 100));
 
+  const focusTip = root.querySelector('#simfocus');
+  if (focusTip) {
+    const upd = () => focusTip.classList.toggle('hide', document.activeElement === canvas);
+    canvas.addEventListener('focus', upd); canvas.addEventListener('blur', upd);
+    focusTip.addEventListener('click', () => canvas.focus({ preventScroll: true }));
+    setTimeout(upd, 0);
+  }
   const resize = () => {
     const r = canvas.parentElement.getBoundingClientRect();
+    if (!r.width) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.width * 9 / 16 * dpr);
     canvas.style.height = `${r.width * 9 / 16}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
   resize();
-  window.addEventListener('resize', resize);
-  cleanup.push(() => window.removeEventListener('resize', resize));
+  // 以容器實際寬度為準（版面在載入後才變窄時也能跟著縮放，不會只畫半邊）
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+  if (ro) ro.observe(canvas.parentElement); else window.addEventListener('resize', resize);
+  cleanup.push(() => { ro?.disconnect(); window.removeEventListener('resize', resize); });
 
   const drawInst = mountInstruments(root.querySelector('#siminst'));
 
@@ -295,6 +324,7 @@ export function render(root, app) {
     if (teleT > 0.15) {
       teleT = 0;
       if (document.activeElement !== thr) thr.value = Math.round(sim.throttle.value * 100);
+      drawTasks();
       root.querySelector('#thrval').textContent = `${Math.round(sim.throttle.value * 100)}%`;
       const t = sim.telemetry;
       root.querySelector('#tele').innerHTML = `
@@ -308,5 +338,5 @@ export function render(root, app) {
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
-  canvas.focus();
+  canvas.focus({ preventScroll: true });
 }
