@@ -51,7 +51,8 @@ export function unitPrice(model, part, sel) {
   switch (part.cat) {
     case 'frame': return round(Math.min(400, 40 + w * 10) + w * 9);
     case 'fc':
-      if (model.firmware === 'ardupilot') return 8000;
+      // ArduPilot：工業機用 Pixhawk 等級（約 8000），教學機用入門 H743／Pixhawk 相容板，固定翼與直升機用小型 F405／H743 飛控
+      if (model.firmware === 'ardupilot') return model.category === '工業' ? 8000 : w <= 15 ? 2500 : 3500;
       if (model.firmware === 'crazyflie') return 7000;
       if (model.firmware === 'espdrone') return 350;
       return part.isEsc ? 1800 : 1500;

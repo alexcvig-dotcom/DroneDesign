@@ -85,13 +85,17 @@ test('P0-3 預設配置三狀態都通過才可飛', () => {
   assert.equal(rd.fly.ok, true);
 });
 
-test('P0-3 其他機型的可飛行判斷不受影響（仍可帶警告試飛）', () => {
+test('P0-3 全機型共用三狀態：其他機型電系過載也不能飛（全機型修改文件 P0-1）', () => {
   const fpv = MODEL_BY_ID.fpv5;
   const r = designReport(fpv, { ...defaultSelection(fpv), battery: 'b6s1300lc' });
-  assert.ok(r.warnings.length > 0);
+  assert.ok(r.warnings.some((w) => !w.advisory));
   const rd = readiness(fpv, buildAll(fpv), r);
-  assert.equal(rd.fly.ok, true);
-  assert.equal(rd.gates, undefined);
+  assert.equal(rd.fly.ok, false);
+  assert.equal(rd.gates.power.ok, false);
+  assert.equal(rd.gates.rulesLabel, '零件相容');
+  // 預設設計（只有提醒）仍可飛
+  const ok = readiness(fpv, buildAll(fpv), designReport(fpv, defaultSelection(fpv)));
+  assert.equal(ok.fly.ok, true);
 });
 
 test('P0-4 規則表：球籠 20 cm +2 cm、LED 是下限、後方 LED 與場地列齊全', () => {
@@ -104,9 +108,11 @@ test('P0-4 規則表：球籠 20 cm +2 cm、LED 是下限、後方 LED 與場地
   assert.match(by.ceiling.value, /3 m/);
   assert.match(by.ring.value, /外徑 70 cm.*內徑 40 cm/);
   assert.match(by.weight.limit, /^≤ 300 g/);
-  // F9A-A 的規則表維持原樣
+  // F9A-A 的規則表維持原格式，另加槳尖包絡列
   const A = MODEL_BY_ID.f9aa;
-  assert.equal(ruleChecks(A, designFor(A, A.defaults), fullWeight(A, A.defaults)).length, 5);
+  const rowsA = ruleChecks(A, designFor(A, A.defaults), fullWeight(A, A.defaults));
+  assert.equal(rowsA.length, 6);
+  assert.ok(rowsA.find((c) => c.key === 'envelope').ok);
 });
 
 test('P0-5 組裝順序：上半籠在電子之後、LED 在球籠之後、電池從開口裝入、槳最後', () => {

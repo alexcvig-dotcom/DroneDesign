@@ -49,7 +49,7 @@ test('電池 C 值檢查：滿油門電流超過 容量×C 時發出警告', () 
 
 test('合理設計沒有警告', () => {
   const r = analyze(fpv, 528);
-  assert.deepEqual(r.warnings, []);
+  assert.deepEqual(r.warnings.filter((w) => !w.advisory), []);
 });
 
 test('重量 ≥ 1000 g 時以 kg 顯示', () => {

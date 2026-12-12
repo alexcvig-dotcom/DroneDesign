@@ -58,6 +58,17 @@ export function buildQuiz(model, report, { seed = 1, count = 8 } = {}) {
       explain: '轉換後後推馬達提供前進推力，機翼產生升力，升力馬達停轉，因此續航遠長於多旋翼。' });
     qs.push({ q: '固定翼模式下空速低於失速速度會發生什麼？', options: ['機翼升力不足，需要升力馬達輔助（Q_ASSIST）', '飛得更省電', '自動加速', '沒有影響'], answer: 0,
       explain: `此機失速約 ${model.vtol.stallSpeed} m/s，ArduPilot 的 Q_ASSIST_SPEED 會在空速過低時啟動升力馬達避免失速。` });
+    qs.push({ q: 'VTOL 從多旋翼「轉換」成固定翼，正確順序是？', options: ['先垂直爬升到安全高度，後推馬達加速，空速超過失速速度約 1.2 倍後升力馬達才停轉', '在地面先把後推馬達推滿再起飛', '升力馬達先停轉，再啟動後推馬達', '直接切固定翼模式，不需要空速'], answer: 0,
+      explain: `轉換期間升力馬達與機翼一起分擔重量；空速超過約 ${(model.vtol.stallSpeed * 1.2).toFixed(0)} m/s（失速 ${model.vtol.stallSpeed} m/s × 1.2）機翼才撐得住，升力馬達才能停轉。太早停轉會失速掉高度。` });
+  }
+  if (model.id === 'agri') {
+    const tank = model.parts.find((p) => p.id === 'tank');
+    qs.push({ q: '農業噴灑機的噴頭為什麼裝在螺旋槳正下方？', options: ['利用旋翼下洗氣流把藥液壓進作物葉面、減少飄散', '比較好看', '讓藥箱比較輕', '避免噴到螺旋槳'], answer: 0,
+      explain: '下洗氣流會把霧滴往下壓、穿透葉面；所以噴灑時要維持固定高度（仿地雷達）與速度，霧滴才會均勻。' });
+    qs.push({ q: `藥箱（裝滿 ${tank ? formatMass(tank.w) : '10 L'}）噴完後，懸停油門會？`, options: ['明顯下降，因為重量變輕', '不變', '上升', '先升後降'], answer: 0,
+      explain: `起飛重量 ${formatMass(report.auw)} 中藥液就占 ${tank ? formatMass(tank.w) : '約 10 kg'}；噴完後重量少了約三成，懸停油門與電流都會下降，所以滿載起飛時才是最吃緊的狀況。` });
+    qs.push({ q: '規劃噴灑航線時，相鄰兩行的間距應該約等於？', options: ['有效噴幅', '機身軸距', '飛行高度', '越寬越省電'], answer: 0,
+      explain: '間距大於噴幅會漏噴、小於噴幅會重複噴；有效噴幅要用清水試噴實測（高度與速度都會影響）。' });
   }
   if (model.wing) {
     const st = report.wing.stallSpeed;
@@ -67,6 +78,8 @@ export function buildQuiz(model, report, { seed = 1, count = 8 } = {}) {
       explain: `空速低於失速速度時機翼升力不足，硬拉只會讓機頭抬起、機翼失速；ArduPlane 的 TKOFF_ROTATE_SPD 就是「超過多少空速才拉起機頭」。` });
     qs.push({ q: '固定翼的重心（CG）應該在哪裡？', options: ['主翼前緣後方約 25–30% 翼弦', '機尾', '螺旋槳上', '主翼後緣'], answer: 0,
       explain: '重心太後面會讓機體在俯仰上不穩定、很難控制；稍微偏前比較安全。用前後移動電池來調整。' });
+    qs.push({ q: '固定翼重心太靠後（超過約 30% 翼弦）會怎樣？', options: ['俯仰不穩定，容易失速且很難救回', '飛得比較省電', '起飛滑跑比較短', '沒有影響'], answer: 0,
+      explain: '重心在升力中心後面時，機頭一抬起就會越抬越高；所以起飛前要在「通電檢查」做重心檢查，靠移動電池調到 25–30% 翼弦。' });
     qs.push({ q: '副翼（aileron）控制的是？', options: ['滾轉（左右傾斜）', '俯仰', '偏航', '油門'], answer: 0,
       explain: '副翼左右反向偏轉，讓一邊機翼升力大、一邊小而滾轉；升降舵控制俯仰，方向舵控制偏航（地面時也帶動鼻輪轉向）。' });
   }
@@ -77,6 +90,11 @@ export function buildQuiz(model, report, { seed = 1, count = 8 } = {}) {
       explain: '電調多用定速（Governor）模式讓主旋翼轉速固定，升力由「集體螺距」改變；十字盤傾斜則產生「週期螺距」，讓旋翼盤往前後左右傾。' });
     qs.push({ q: `主馬達 3500KV、齒比 11.5:1，主旋翼的等效 KV 約為？`, options: ['304KV', '3500KV', '40250KV', '11.5KV'], answer: 0,
       explain: '減速後主軸轉速 = 馬達轉速 ÷ 齒比，所以等效 KV = 3500 ÷ 11.5 ≈ 304；轉速變慢但扭力放大 11.5 倍，才轉得動大旋翼。' });
+  }
+  if (model.rules && report.envelope && !model.soccerStrict) {
+    const env = report.envelope;
+    qs.push({ q: `${model.rules.cls}：軸距 ${model.wheelbase} mm 裝 ${design.prop.d} 吋槳，槳尖掃過的最大圓約多大？`, options: uniq([`${env.envelopeMm.toFixed(0)} mm`, `${model.wheelbase} mm`, `${(design.prop.d * 25.4).toFixed(0)} mm`, `${model.wheelbase * 2} mm`]), answer: 0,
+      explain: `軸距 ${model.wheelbase} mm 加一支槳的直徑 ${(design.prop.d * 25.4).toFixed(1)} mm ≈ ${env.envelopeMm.toFixed(1)} mm，要小於球籠內徑 ${env.innerMm} mm。規則允許 ${model.rules.maxPropIn} 吋槳，但這個軸距裝 ${model.rules.maxPropIn} 吋會打到球籠。` });
   }
   if (model.rules) {
     const R = model.rules;

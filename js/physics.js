@@ -155,8 +155,33 @@ export function analyze(design, massG) {
   if (!checks.vcell.ok) warnings.push({ key: 'vcell', text: `⚠ 滿油門電壓跌到 ${full.voltage.toFixed(2)} V（每芯 ${vCell.toFixed(2)} V），低於安全門檻 ${MIN_CELL_V.toFixed(1)} V／芯：電池會過度放電、永久損傷甚至膨脹起火，飛控也可能因低壓重開。` });
   if (!hover) warnings.push({ key: 'hover', text: '總推力小於重量，無法起飛。' });
   else if (hover.throttle > 0.75) warnings.push({ key: 'hover', text: `懸停油門 ${(hover.throttle * 100).toFixed(0)}% 過高，建議低於 50–60%。` });
+  // 60–75%：可以飛（重載機、有刷微型機常見），但抗風與機動餘裕少，列為提醒、不擋飛行
+  else if (hover.throttle > 0.6) warnings.push({ key: 'hoverHigh', advisory: true, text: `懸停油門 ${(hover.throttle * 100).toFixed(0)}%（電池 60% 時）偏高：仍可飛，重載機與有刷微型機常見，但抗風、爬升與姿態修正的餘裕少；電池後段會更吃力。` });
+  // 滿油門瞬間每芯 3.0–3.3 V：短時衝刺可接受（還在安全門檻內），但電量用到後段再全油門就會跌破 3.0 V
+  if (checks.vcell.ok && vCell < 3.3) {
+    const late = operatingPoint(design, 1, 0.3);
+    const lateCell = late.voltage / battery.cells;
+    warnings.push({ key: 'sagHigh', advisory: true, text: `滿電時滿油門每芯掉到 ${vCell.toFixed(2)} V：仍在 ${MIN_CELL_V.toFixed(1)} V 門檻內，只適合數秒的短時衝刺。電量剩 30% 時全油門會掉到約 ${lateCell.toFixed(2)} V／芯${lateCell < MIN_CELL_V ? '，低於安全門檻，會傷電池' : ''}；飛行後段請避免長時間全油門。` });
+  }
+  const maxTw = design.maxTw;
+  if (maxTw && tw > maxTw) warnings.push({ key: 'twHigh', advisory: true, text: `推重比 ${tw.toFixed(2)}:1 高於此機型常見上限約 ${maxTw}:1：油門很敏感、低油門難細修，電流峰值也大。可限制最大輸出（Betaflight motor_output_limit／ArduPilot MOT_SPIN_MAX）約 ${Math.round((maxTw / tw) * 100)}%，或改用較低 KV、較小槳。` });
+  // 實務修正：懸停時間公式是理想值（靜態推力、無姿態修正）；小槳低雷諾數、槳盤遮擋與飛控不停修正姿態，實際耗電明顯較大
+  const factor = practicalFactor(design);
+  const real = hover ? { factor, amps: (hover.batteryA - (design.avionicsA ?? 0.5)) * factor + (design.avionicsA ?? 0.5) } : null;
+  if (real) real.minutes = (usableAh / real.amps) * 60;
 
-  return { massG, full, hover, tw, flightMin, battMaxA, escTotalA, escLimitA, checks, warnings };
+  return { massG, full, hover, tw, flightMin, flightMinReal: real?.minutes ?? null, hoverReal: real, battMaxA, escTotalA, escLimitA, checks, warnings };
+}
+
+/**
+ * 懸停耗電的實務修正係數（教學用經驗值）：理想懸停時間 ÷ 係數 ≈ 實際懸停時間。
+ * 依槳徑：10 吋以上約 1.15（姿態修正、電調損失），5 吋約 1.5，3 吋以下約 1.8–2（低雷諾數、涵道與槳盤遮擋）。
+ * 有刷微型機的有刷效率已另外折減，只再乘 1.2。
+ */
+export function practicalFactor(design) {
+  if (design.motor.brushed) return 1.2;
+  const d = design.prop.d;
+  return Math.min(2, Math.max(1.15, 1.15 + (0.9 * (8 - d)) / 7));
 }
 
 /** 固定翼巡航估算（VTOL 用）：P = W·v /(L/D)/η */

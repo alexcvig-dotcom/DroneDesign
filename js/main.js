@@ -241,10 +241,10 @@ export function renderStats() {
     item('目前重量', formatMass(s.weightG), '', '只計算已安裝的零件'),
     item('起飛重量', formatMass(s.auwG), 'muted', '全部零件裝好的重量'),
     item('推重比', s.tw == null ? '—' : `${s.tw.toFixed(2)}:1`, twCls, s.powered ? '以目前已安裝的零件計算' : '需裝好馬達、槳、電調與電池'),
-    item(app.model.wing ? '巡航時間' : '懸停時間', s.flightMin == null ? '—' : formatMinutes(s.flightMin), s.flightMin == null ? 'muted' : '', app.model.wing ? '使用 80% 電量、以巡航速度平飛的估計' : '使用 80% 電量的懸停估計'),
+    item(app.model.wing ? '巡航時間' : '懸停時間', s.flightMin == null ? '—' : formatMinutes(s.flightMin), s.flightMin == null ? 'muted' : '', app.model.wing ? '使用 80% 電量、以巡航速度平飛的估計' : '使用 80% 電量的懸停實務估計（理想值已按槳徑修正，見設計計算機）'),
     item('組裝', `${s.installedCount}/${s.totalParts}`, s.complete ? 'good' : ''),
     r.gates
-      ? item('可飛行', r.fly.ok ? '是' : '否', r.fly.ok ? 'good' : r.gates.assembled.ok ? 'bad' : 'muted', `組裝完成：${r.gates.assembled.ok ? '✓' : '✗'}　規則合格：${r.gates.rules.ok ? '✓' : '✗'}　電系安全：${r.gates.power.ok ? '✓' : '✗'}${r.fly.reason ? `\n${r.fly.reason}` : ''}`)
+      ? item('可飛行', r.fly.ok ? '是' : '否', r.fly.ok ? 'good' : r.gates.assembled.ok ? 'bad' : 'muted', `組裝完成：${r.gates.assembled.ok ? '✓' : '✗'}　${r.gates.rulesLabel}：${r.gates.rules.ok ? '✓' : '✗'}　電系安全：${r.gates.power.ok ? '✓' : '✗'}${r.fly.reason ? `\n${r.fly.reason}` : ''}`)
       : item('可飛行', r.fly.ok ? '是' : '否', r.fly.ok ? 'good' : 'muted', r.fly.reason ?? ''),
   ].join('');
   const marks = document.querySelector(`.model-card[data-model="${app.model.id}"] .marks`);
@@ -253,7 +253,9 @@ export function renderStats() {
 
 let current = null;
 function renderTabs() {
-  document.getElementById('tabs').innerHTML = TABS.map((t) => `<button role="tab" aria-selected="${t.id === app.tab}" class="tab ${t.id === app.tab ? 'active' : ''}" data-tab="${t.id}">${t.label}</button>`).join('');
+  // 不用 MAVLink 的韌體（Betaflight／Crazyflie／ESP-Drone）在分頁上標示不適用
+  const label = (t) => (t.id === 'mavlink' && app.model.firmware !== 'ardupilot' ? 'MAVLink（此機不適用）' : t.label);
+  document.getElementById('tabs').innerHTML = TABS.map((t) => `<button role="tab" aria-selected="${t.id === app.tab}" class="tab ${t.id === app.tab ? 'active' : ''}" data-tab="${t.id}">${label(t)}</button>`).join('');
   revealActive('tabs', '.tab.active');
 }
 

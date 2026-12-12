@@ -22,7 +22,8 @@ for (const m of MODELS) {
     for (const id of [...order].reverse()) b = remove(m, b, id).build;
     assert.equal(b.installed.length, 0);
     const r = designReport(m, defaultSelection(m));
-    assert.deepEqual(r.warnings.map((w) => w.key), [], r.warnings.map((w) => w.text).join('\n'));
+    // 預設設計不能有擋飛行的警告；提醒（advisory，例如懸停油門 60–75%）允許
+    assert.deepEqual(r.warnings.filter((w) => !w.advisory).map((w) => w.key), [], r.warnings.map((w) => w.text).join('\n'));
     assert.equal(motorLayout(m).length, m.motorCount);
     for (const k of ['battery', 'motor', 'prop']) assert.ok(m.options[k].includes(m.defaults[k]));
   });
