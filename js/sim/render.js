@@ -301,9 +301,13 @@ export function drawWorld(ctx, cam, scene, sim, opts = {}) {
       const a = p(-o.w / 2, 0), b = p(o.w / 2, 0), dd = p(-o.w / 2, o.h), e = p(o.w / 2, o.h);
       ctx.beginPath(); ctx.strokeStyle = rgb(mix([210, 210, 210], FOG.rgb, fog), 0.8); ctx.lineWidth = lw(0.05, d);
       line3(ctx, cam, [a[0], 0, a[2]], a); line3(ctx, cam, [b[0], 0, b[2]], b); ctx.stroke();
-      ctx.beginPath(); ctx.strokeStyle = rgb(mix([255, 138, 61], FOG.rgb, fog)); ctx.lineWidth = lw(o.w * 0.06, d);
+      // 競速時：下一個門亮綠色，已過的門變暗
+      const isNext = opts.nextGate === o;
+      const base = isNext ? [60, 255, 120] : opts.nextGate ? [200, 120, 70] : [255, 138, 61];
+      ctx.beginPath(); ctx.strokeStyle = rgb(mix(base, FOG.rgb, isNext ? fog * 0.4 : fog)); ctx.lineWidth = lw(o.w * (isNext ? 0.09 : 0.06), d);
+      if (isNext) { ctx.shadowColor = '#3cff78'; ctx.shadowBlur = 12; }
       line3(ctx, cam, a, b); line3(ctx, cam, b, e); line3(ctx, cam, e, dd); line3(ctx, cam, dd, a);
-      ctx.stroke();
+      ctx.stroke(); ctx.shadowBlur = 0;
     }
   }
 }
@@ -407,7 +411,17 @@ export function drawOsd(ctx, w, h, sim, fpv, cam) {
   txt(`ALT ${sim.pos[1].toFixed(1)}m`, w - 16, 54, 16, 'right');
   txt(`${(t.speed * 3.6 || 0).toFixed(0)}km/h`, w - 16, 76, 16, 'right');
   txt(`DIST ${Math.hypot(sim.pos[0], sim.pos[2]).toFixed(0)}m`, w - 16, 98, 14, 'right');
-  const mode = sim.mode === 'fw' ? 'FBWB' : sim.mode === 'transition' ? 'TRANS' : sim.altHold ? 'ALTHOLD' : 'ANGLE';
+  const mode = sim.mode === 'fw' ? 'FBWB' : sim.mode === 'transition' ? 'TRANS' : sim.acro ? 'ACRO' : sim.altHold ? 'ALTHOLD' : 'ANGLE';
+  if (sim.wind?.on && t.wind) {
+    // 風速與風向（箭頭指向風吹去的方向，相對機頭）
+    const ws = Math.hypot(t.wind[0], t.wind[2]);
+    const a = Math.atan2(t.wind[0], t.wind[2]) - sim.yaw;
+    txt(`WIND ${ws.toFixed(1)}m/s`, 16, h - 44, 14);
+    ctx.save(); ctx.translate(150, h - 49); ctx.rotate(a);
+    ctx.beginPath(); ctx.strokeStyle = '#9fe8ff'; ctx.lineWidth = 2.5;
+    ctx.moveTo(0, 8); ctx.lineTo(0, -8); ctx.moveTo(-5, -3); ctx.lineTo(0, -8); ctx.lineTo(5, -3); ctx.stroke();
+    ctx.restore(); ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.lineWidth = 3;
+  }
   txt(`${mode}  THR ${(sim.throttle.value * 100).toFixed(0)}%`, w / 2, h - 18, 16, 'center');
   if (!sim.armed && !sim.crashed) txt(sim.soc <= 0 ? '電池耗盡' : 'DISARMED（空白鍵解鎖）', w / 2, h / 2 + 60, 20, 'center', '#ffd166');
   if (sim.soc < 0.2 && sim.soc > 0) txt('LOW BATTERY', w / 2, 40, 20, 'center', '#ff5c5c');
@@ -421,5 +435,29 @@ export function drawOsd(ctx, w, h, sim, fpv, cam) {
     const off = cam ? -Math.tan(Math.asin(cam.sp)) * cam.f : 0;
     ctx.beginPath(); ctx.moveTo(-90, off); ctx.lineTo(-30, off); ctx.moveTo(30, off); ctx.lineTo(90, off); ctx.stroke();
   }
+  ctx.restore();
+}
+
+/** 競速 OSD（右上角，接在距離下方）：圈數、本圈時間、最佳圈、下一個門的方向。 */
+export function drawRaceOsd(ctx, w, h, race, info) {
+  const font = (px) => `700 ${px}px ui-monospace, Menlo, Consolas, monospace`;
+  const txt = (s, x, y, size, color = '#fff') => {
+    ctx.font = font(size); ctx.textAlign = 'right'; ctx.strokeText(s, x, y); ctx.fillStyle = color; ctx.fillText(s, x, y);
+  };
+  ctx.save();
+  ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.lineWidth = 3;
+  const n = race.gates.length;
+  const x = w - 16;
+  txt(`LAP ${race.lap + (race.lapStart == null ? 0 : 1)} GATE ${race.next + 1}/${n}`, x, 124, 14, '#3cff78');
+  txt(`${info.lapTime.toFixed(2)}s`, x, 146, 16);
+  if (race.best != null) txt(`BEST ${race.best.toFixed(2)}s`, x, 166, 13, '#ffd166');
+  const { bearing, dist, dy } = info.next;
+  const cy = race.best != null ? 192 : 172;
+  txt(`${dist.toFixed(0)}m${dy > 1 ? '↑' : dy < -1 ? '↓' : ''}`, x - 26, cy + 5, 13);
+  // 下一個門的方向箭頭（朝上 = 正前方）
+  ctx.translate(x - 10, cy); ctx.rotate(bearing);
+  ctx.beginPath(); ctx.fillStyle = '#3cff78';
+  ctx.moveTo(0, -10); ctx.lineTo(7, 6); ctx.lineTo(0, 1); ctx.lineTo(-7, 6); ctx.closePath();
+  ctx.stroke(); ctx.fill();
   ctx.restore();
 }

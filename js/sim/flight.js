@@ -41,10 +41,13 @@ export function createSim(model, design, massG, opts = {}) {
     armed: false, crashed: false, crashReason: '',
     soc: 1, mAh: 0, time: 0, maxSpeed: 0,
     altHold: opts.altHold ?? model.firmware !== 'betaflight',
+    acro: false, // 手動（Acro／Rate）模式：搖桿控制角速度，放開不會自動回正
+    wind: makeWind(opts.wind ?? false, opts.windSeed ?? 1),
     mode: 'hover', // hover | transition | fw
     telemetry: { voltage: 0, current: 0, thrustG: 0, sag: 0 },
     k: (model.sim?.drag ?? 0.5) * 0.33,
   };
+  if (opts.flightMode) setFlightMode(sim, opts.flightMode);
   if (vt) {
     sim.pusher = { motor: MOTORS[vt.pusher], prop: PROPS[vt.pusherProp] };
   }
@@ -54,6 +57,72 @@ export function createSim(model, design, massG, opts = {}) {
 }
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+// ---------- 飛行模式 ----------
+
+export const FLIGHT_MODES = [
+  { id: 'althold', label: '定高', osd: 'ALTHOLD', hint: '定高（簡單）：放開搖桿自動回正，油門 50% 維持高度。' },
+  { id: 'angle', label: '自穩 Angle', osd: 'ANGLE', hint: '自穩 Angle：放開搖桿自動回正，但油門是直接控制，要自己維持高度。' },
+  { id: 'acro', label: '手動 Acro', osd: 'ACRO', hint: '手動 Acro：搖桿控制「轉動速度」，放開搖桿會維持當下角度，不會回正；可以翻滾。' },
+];
+
+export function flightModeOf(sim) {
+  return sim.acro ? 'acro' : sim.altHold ? 'althold' : 'angle';
+}
+
+/** 切換飛行模式。飛行中切換時調整油門，避免高度突然掉落或暴衝。 */
+export function setFlightMode(sim, id) {
+  if (!FLIGHT_MODES.some((m) => m.id === id)) return '未知的飛行模式';
+  if (sim.mode !== 'hover') return '固定翼／轉換中只能用 FBWB 模式';
+  const was = flightModeOf(sim);
+  if (was === id) return FLIGHT_MODES.find((m) => m.id === id).hint;
+  if (sim.armed) {
+    if (id === 'althold') sim.throttle.set(0.5);
+    else if (was === 'althold') sim.throttle.set(sim.telemetry.liftDuty ?? 0);
+  }
+  sim.altHold = id === 'althold';
+  sim.acro = id === 'acro';
+  if (!sim.acro) { sim.pitch = wrap(sim.pitch); sim.roll = wrap(sim.roll); }
+  return FLIGHT_MODES.find((m) => m.id === id).hint;
+}
+
+export function cycleFlightMode(sim) {
+  const i = FLIGHT_MODES.findIndex((m) => m.id === flightModeOf(sim));
+  return setFlightMode(sim, FLIGHT_MODES[(i + 1) % FLIGHT_MODES.length].id);
+}
+
+/** Acro 最大角速度（度／秒），依機型偏航速率推估：穿越機快、重型機慢。 */
+export function acroRate(model) {
+  const cfg = model.sim ?? {};
+  return cfg.acroRate ?? Math.max(150, (cfg.yawRate ?? 120) * 2.5);
+}
+
+// ---------- 風 ----------
+
+/** 平均風速 + 陣風（數個不同週期的正弦疊加，可重現）。 */
+export function makeWind(on, seed = 1) {
+  const r = (k) => { const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+  return {
+    on, dir: r(1) * Math.PI * 2, speed: 3 + r(2) * 2.5, gust: 2,
+    phases: [r(3), r(4), r(5), r(6)].map((v) => v * Math.PI * 2),
+  };
+}
+
+/** 回傳時間 t 時的風速向量 [x, y, z]（m/s）。 */
+export function windAt(wind, t) {
+  if (!wind?.on) return [0, 0, 0];
+  const [a, b, c, d] = wind.phases;
+  const g = wind.gust * (0.6 * Math.sin(t * 0.7 + a) + 0.3 * Math.sin(t * 1.9 + b) + 0.1 * Math.sin(t * 4.3 + c));
+  const dir = wind.dir + 0.25 * Math.sin(t * 0.23 + d);
+  const sp = Math.max(0, wind.speed + g);
+  return [Math.sin(dir) * sp, 0, Math.cos(dir) * sp];
+}
+
+export function setWind(sim, on) {
+  sim.wind.on = on;
+  return on ? `風：${sim.wind.speed.toFixed(1)} m/s，陣風 ±${sim.wind.gust} m/s` : '風：關';
+}
 
 /** 找出提供指定推力（克）所需的油門。 */
 function throttleForThrust(design, thrustG, soc) {
@@ -85,10 +154,18 @@ export function step(sim, input, dt) {
   const maxAngle = ((cfg.maxAngle ?? 40) * Math.PI) / 180;
   sim.time += dt;
 
-  // 姿態（自穩模式）
+  // 姿態
   const resp = Math.min(1, dt * 7);
   if (sim.mode === 'fw') {
     sim.roll += (input.roll * 0.6 - sim.roll) * resp;
+  } else if (sim.acro) {
+    // 手動模式：搖桿＝角速度，放開維持角度（地面上未解鎖時不會轉動）
+    const rate = (acroRate(model) * Math.PI) / 180;
+    if (sim.armed || sim.pos[1] > 0) {
+      sim.pitch = wrap(sim.pitch + input.pitch * rate * dt);
+      sim.roll = wrap(sim.roll + input.roll * rate * dt);
+    }
+    sim.yaw += input.yaw * ((cfg.yawRate ?? 120) * Math.PI / 180) * dt;
   } else {
     sim.pitch += (input.pitch * maxAngle - sim.pitch) * resp;
     sim.roll += (input.roll * maxAngle - sim.roll) * resp;
@@ -104,6 +181,10 @@ export function step(sim, input, dt) {
   const acc = [0, -G, 0];
   const v = sim.vel;
   const speed = Math.hypot(...v);
+  // 風只在離地後作用（停在地面上時不會被吹走）
+  const w = sim.pos[1] > 0.05 ? windAt(sim.wind, sim.time) : [0, 0, 0];
+  const rel = [v[0] - w[0], v[1] - w[1], v[2] - w[2]];
+  const airSpeed = Math.hypot(...rel);
   const hSpeed = Math.hypot(v[0], v[2]);
 
   // 升力馬達（多旋翼或 VTOL 懸停／轉換）
@@ -150,7 +231,7 @@ export function step(sim, input, dt) {
       const f2 = forwardVec(sim.yaw);
       sim.vel = [f2[0] * V2 * Math.cos(gamma), V2 * Math.sin(gamma), f2[2] * V2 * Math.cos(gamma)];
       sim.pitch = -gamma;
-      for (let i = 0; i < 3; i++) sim.pos[i] += sim.vel[i] * dt;
+      for (let i = 0; i < 3; i++) sim.pos[i] += (sim.vel[i] + w[i]) * dt; // 固定翼隨氣團漂移
       fwDone = true;
     } else {
       acc[0] += (f[0] * pushN) / sim.mass; acc[2] += (f[2] * pushN) / sim.mass;
@@ -162,7 +243,7 @@ export function step(sim, input, dt) {
   if (!fwDone) {
     // 空氣阻力
     const k = model.vtol && sim.mode === 'transition' ? wingAero(sim, 1, 0).dragK : sim.k;
-    for (let i = 0; i < 3; i++) acc[i] -= k * v[i] * speed;
+    for (let i = 0; i < 3; i++) acc[i] -= k * rel[i] * airSpeed;
     for (let i = 0; i < 3; i++) { sim.vel[i] += acc[i] * dt; sim.pos[i] += sim.vel[i] * dt; }
   }
 
@@ -170,9 +251,9 @@ export function step(sim, input, dt) {
   if (sim.pos[1] <= 0) {
     const impact = -sim.vel[1];
     const tilt = Math.acos(clamp(Math.cos(sim.pitch) * Math.cos(sim.roll), -1, 1));
-    if (impact > (model.vtol ? 3 : 5) || (tilt > 0.9 && hSpeed > 2)) {
+    if (impact > (model.vtol ? 3 : 5) || (tilt > 0.9 && hSpeed > 2) || tilt > 1.75) {
       sim.crashed = true; sim.armed = false;
-      sim.crashReason = impact > 5 ? `撞擊地面（${impact.toFixed(1)} m/s）` : '傾斜著地翻覆';
+      sim.crashReason = impact > 5 ? `撞擊地面（${impact.toFixed(1)} m/s）` : tilt > 1.75 ? '倒著落地' : '傾斜著地翻覆';
     }
     sim.pos[1] = 0;
     if (sim.vel[1] < 0) sim.vel[1] = 0;
@@ -184,7 +265,7 @@ export function step(sim, input, dt) {
   sim.soc = Math.max(0, 1 - sim.mAh / design.battery.mAh);
   if (sim.soc <= 0) { sim.armed = false; }
   sim.maxSpeed = Math.max(sim.maxSpeed, speed);
-  sim.telemetry = { voltage, current, thrustG, sag: op.ocv - voltage, liftDuty, cellV: voltage / design.battery.cells, speed, hSpeed };
+  sim.telemetry = { voltage, current, thrustG, sag: op.ocv - voltage, liftDuty, cellV: voltage / design.battery.cells, speed, hSpeed, wind: w };
   return sim;
 }
 

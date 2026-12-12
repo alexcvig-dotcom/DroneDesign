@@ -1,11 +1,19 @@
-import { createSim, step, arm, toggleTransition, forwardVec } from '../sim/flight.js';
-import { makeCamera, buildScene, drawWorld, drawDrone, drawOsd } from '../sim/render.js';
+import { createSim, step, arm, toggleTransition, forwardVec, FLIGHT_MODES, flightModeOf, setFlightMode, cycleFlightMode, setWind } from '../sim/flight.js';
+import { makeCamera, buildScene, drawWorld, drawDrone, drawOsd, drawRaceOsd } from '../sim/render.js';
+import { createRace, updateRace, lapTime, nextGateBearing } from '../sim/race.js';
+import { mountSticks } from './touch-sticks.js';
 import { fullWeight, designFor } from '../build.js';
 import { SIM_MEDIA } from '../data/media.js';
 import { creditHtml } from './credit.js';
 import { mountInstruments, simInstrumentValues } from './instruments.js';
 
 let raf = 0;
+const BEST_KEY = 'dronedesign-race-best';
+const loadBest = () => { try { return JSON.parse(localStorage.getItem(BEST_KEY)) ?? {}; } catch { return {}; } };
+const saveBest = (b) => { try { localStorage.setItem(BEST_KEY, JSON.stringify(b)); } catch { /* 私密模式忽略 */ } };
+// 預設：觸控裝置（手機、平板）自動顯示虛擬搖桿
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+let sticksOn = COARSE;
 let cleanup = [];
 
 export function destroy() {
@@ -39,6 +47,7 @@ export function render(root, app) {
     <div class="sim-main">
       <div class="sim-canvas-wrap"><canvas id="sim" tabindex="0" aria-label="飛行模擬畫面"></canvas>
         <div class="sim-msg" id="simmsg"></div></div>
+      <section class="panel race-board" id="raceboard" hidden></section>
       <section class="panel sim-inst" aria-label="飛行儀表板">
         <div class="gauges" id="siminst"></div>
       </section>
@@ -47,9 +56,15 @@ export function render(root, app) {
       <div class="btn-row wrap">
         <button class="btn" data-act="arm">解鎖／上鎖</button>
         <button class="btn ghost" data-act="view">視角：<span id="viewname">第三人稱</span></button>
-        <button class="btn ghost" data-act="alt">定高：<span id="altname"></span></button>
         ${model.vtol ? '<button class="btn warn" data-act="trans">轉換（T）</button>' : ''}
         <button class="btn ghost" data-act="reset">重置</button>
+      </div>
+      <div><span class="muted">飛行模式（H 切換）</span>
+        <div class="mode-row" id="modes">${FLIGHT_MODES.map((m) => `<button class="btn ghost" data-mode="${m.id}">${m.label}</button>`).join('')}</div></div>
+      <div class="btn-row wrap">
+        <button class="btn ghost" data-act="race">競速：<span id="racename">關</span></button>
+        <button class="btn ghost" data-act="wind">風：<span id="windname">關</span></button>
+        <button class="btn ghost" data-act="sticks">觸控搖桿：<span id="stickname"></span></button>
       </div>
       <label class="field"><span>油門 <strong id="thrval"></strong></span><input type="range" id="thr" min="0" max="100" step="1" /></label>
       <table class="keys">
@@ -58,11 +73,14 @@ export function render(root, app) {
         <tr><td><kbd>↑↓←→</kbd> 或 <kbd>IJKL</kbd></td><td>俯仰／橫滾</td></tr>
         <tr><td><kbd>空白</kbd></td><td>解鎖／上鎖</td></tr>
         <tr><td><kbd>X</kbd></td><td>油門歸零</td></tr>
-        <tr><td><kbd>V</kbd>／<kbd>H</kbd>／<kbd>R</kbd></td><td>視角／定高／重置</td></tr>
+        <tr><td><kbd>V</kbd>／<kbd>R</kbd></td><td>視角／重置</td></tr>
+        <tr><td><kbd>H</kbd></td><td>飛行模式：定高 → 自穩 → 手動</td></tr>
+        <tr><td><kbd>G</kbd>／<kbd>B</kbd></td><td>競速計圈／風</td></tr>
         ${model.vtol ? '<tr><td><kbd>T</kbd></td><td>多旋翼 ⇄ 固定翼轉換</td></tr>' : ''}
       </table>
       <div class="telemetry" id="tele"></div>
-      <p class="hint">${model.vtol ? 'VTOL：先定高爬升到 10 m 以上再按 T 轉換，空速超過失速速度 1.2 倍後升力馬達停轉。' : '定高模式下油門 50% 為維持高度；關閉定高則是直接油門。'}</p>
+      <p class="hint" id="modehint"></p>
+      ${model.vtol ? '<p class="hint">VTOL：先定高爬升到 10 m 以上再按 T 轉換，空速超過失速速度 1.2 倍後升力馬達停轉。</p>' : ''}
       ${Object.values(SIM_MEDIA).map((m) => `<p class="sim-credit">${creditHtml(m, m.label ?? '素材')}</p>`).join('')}
     </aside>
   </div>`;
@@ -73,6 +91,9 @@ export function render(root, app) {
   const design = designFor(model, app.sel);
   const mass = fullWeight(model, app.sel);
   let sim = createSim(model, design, mass);
+  const gates = scene.filter((o) => o.type === 'gate');
+  let race = null;
+  const best = loadBest();
   let fpv = false;
   const keys = new Set();
   const camState = { yaw: 0 };
@@ -83,11 +104,41 @@ export function render(root, app) {
     el.textContent = m; el.classList.add('show');
     clearTimeout(msgTimer); msgTimer = setTimeout(() => el.classList.remove('show'), 1800);
   };
-  const reset = () => { sim = createSim(model, design, mass, { altHold: sim.altHold }); camState.yaw = 0; say('已重置'); };
+  const reset = () => {
+    sim = createSim(model, design, mass, { flightMode: flightModeOf(sim), wind: sim.wind.on, windSeed: Math.floor(Math.random() * 1000) });
+    if (race) race = createRace(gates);
+    camState.yaw = 0; say('已重置'); refresh();
+  };
+  const refresh = () => {
+    const cur = flightModeOf(sim);
+    root.querySelectorAll('[data-mode]').forEach((b) => { const on = b.dataset.mode === cur; b.classList.toggle('ghost', !on); b.setAttribute('aria-pressed', on); b.disabled = sim.mode !== 'hover'; });
+    root.querySelector('#modehint').textContent = FLIGHT_MODES.find((m) => m.id === cur).hint;
+    root.querySelector('#racename').textContent = race ? '開' : '關';
+    root.querySelector('#windname').textContent = sim.wind.on ? `${sim.wind.speed.toFixed(1)} m/s` : '關';
+    root.querySelector('#stickname').textContent = sticksOn ? '開' : '關';
+    sticks.setVisible(sticksOn);
+    renderBoard();
+  };
+  const renderBoard = () => {
+    const el = root.querySelector('#raceboard');
+    el.hidden = !race;
+    if (!race) return;
+    const b = best[model.id];
+    el.innerHTML = `<h3>穿越門競速</h3>
+      <p class="muted">依序穿過 ${gates.length} 個門（下一個門是綠色，畫面右上角的箭頭指向它）。穿過第 1 個門開始計時，繞完一圈回到第 1 個門算一圈。</p>
+      <div>本機型最佳：<strong>${b != null ? `${b.toFixed(2)} 秒` : '—'}</strong>${race.missed ? `　擦框／沒穿過：${race.missed} 次` : ''}</div>
+      ${race.laps.length ? `<ol>${race.laps.map((t) => `<li>${t.toFixed(2)} 秒${t === race.best ? '（本次最佳）' : ''}</li>`).join('')}</ol>` : ''}`;
+  };
   const actions = {
     arm: () => say(arm(sim)),
     view: () => { fpv = !fpv; root.querySelector('#viewname').textContent = fpv ? 'FPV 第一人稱' : '第三人稱'; },
-    alt: () => { if (sim.armed) return say('上鎖後才能切換定高'); sim.altHold = !sim.altHold; say(sim.altHold ? '定高模式：油門 50% 維持高度' : '直接油門模式'); },
+    mode: () => { say(cycleFlightMode(sim)); refresh(); },
+    race: () => {
+      race = race ? null : createRace(gates);
+      say(race ? '競速開始：先穿過亮綠色的門' : '競速關閉'); refresh();
+    },
+    wind: () => { say(setWind(sim, !sim.wind.on)); refresh(); },
+    sticks: () => { sticksOn = !sticksOn; refresh(); },
     trans: () => say(toggleTransition(sim)),
     reset,
     cut: () => sim.throttle.set(0),
@@ -111,7 +162,7 @@ export function render(root, app) {
       return;
     }
     if (!down || e.repeat) return;
-    const map = { Space: 'arm', KeyV: 'view', KeyH: 'alt', KeyR: 'reset', KeyX: 'cut', KeyT: 'trans' };
+    const map = { Space: 'arm', KeyV: 'view', KeyH: 'mode', KeyR: 'reset', KeyX: 'cut', KeyT: 'trans', KeyG: 'race', KeyB: 'wind' };
     if (map[e.code] && (map[e.code] !== 'trans' || model.vtol)) { e.preventDefault(); actions[map[e.code]](); }
   };
   const kd = (e) => onKey(e, true), ku = (e) => onKey(e, false);
@@ -121,7 +172,17 @@ export function render(root, app) {
   window.addEventListener('blur', blur);
   cleanup.push(() => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', blur); clearTimeout(msgTimer); });
 
-  root.addEventListener('click', (e) => { const a = e.target.closest('[data-act]')?.dataset.act; if (a) { actions[a](); canvas.focus(); } });
+  root.addEventListener('click', (e) => {
+    const m = e.target.closest('[data-mode]')?.dataset.mode;
+    if (m) { say(setFlightMode(sim, m)); refresh(); canvas.focus(); return; }
+    const a = e.target.closest('[data-act]')?.dataset.act; if (a) { actions[a](); canvas.focus(); }
+  });
+  const sticks = mountSticks(root.querySelector('.sim-canvas-wrap'), {
+    getThrottle: () => sim.throttle.value,
+    setThrottle: (v) => sim.throttle.set(v),
+  });
+  cleanup.push(() => sticks.destroy());
+  refresh();
   const thr = root.querySelector('#thr');
   thr.addEventListener('input', () => sim.throttle.set(thr.value / 100));
 
@@ -152,8 +213,28 @@ export function render(root, app) {
       roll: (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0),
       yaw: (keys.has('yawR') ? 1 : 0) - (keys.has('yawL') ? 1 : 0),
     };
+    if (sticksOn) {
+      const c = (v) => Math.max(-1, Math.min(1, v));
+      input.pitch = c(input.pitch + sticks.input.pitch);
+      input.roll = c(input.roll + sticks.input.roll);
+      input.yaw = c(input.yaw + sticks.input.yaw);
+    }
     acc += dtReal;
-    while (acc >= DT) { step(sim, input, DT); acc -= DT; }
+    while (acc >= DT) {
+      const prev = [...sim.pos];
+      const wasMode = sim.mode;
+      step(sim, input, DT);
+      acc -= DT;
+      if (wasMode !== sim.mode) refresh();
+      if (race && sim.armed) {
+        const ev = updateRace(race, prev, sim.pos, sim.time);
+        if (ev) {
+          say(ev);
+          if (race.best != null && (best[model.id] == null || race.best < best[model.id])) { best[model.id] = race.best; saveBest(best); }
+          renderBoard();
+        }
+      }
+    }
 
     const w = canvas.clientWidth, h = canvas.clientHeight;
     let cam;
@@ -171,9 +252,11 @@ export function render(root, app) {
       const pitch = Math.atan2(cpos[1] - sim.pos[1], dist) * 0.8;
       cam = makeCamera(cpos, camState.yaw, pitch, 0, 70, w, h);
     }
-    drawWorld(ctx, cam, scene, sim, { terrain: model.id === 'agri' ? 'crop' : 'grass' });
+    drawWorld(ctx, cam, scene, sim, { terrain: model.id === 'agri' ? 'crop' : 'grass', nextGate: race ? gates[race.next] : null });
     if (!fpv) drawDrone(ctx, cam, sim);
     drawOsd(ctx, w, h, sim, fpv, fpv ? cam : null);
+    if (race) drawRaceOsd(ctx, w, h, race, { lapTime: lapTime(race, sim.time), next: nextGateBearing(race, sim.pos, sim.yaw) });
+    if (sticksOn) sticks.sync();
     drawInst(simInstrumentValues(sim), dtReal);
 
     teleT += dtReal;
@@ -181,7 +264,6 @@ export function render(root, app) {
       teleT = 0;
       if (document.activeElement !== thr) thr.value = Math.round(sim.throttle.value * 100);
       root.querySelector('#thrval').textContent = `${Math.round(sim.throttle.value * 100)}%`;
-      root.querySelector('#altname').textContent = sim.altHold ? '開' : '關';
       const t = sim.telemetry;
       root.querySelector('#tele').innerHTML = `
         <div><span>電池電壓</span><strong>${t.voltage.toFixed(2)} V</strong></div>

@@ -17,7 +17,11 @@
   - 馬達最大電流、推重比、懸停油門
 - **接線圖**：依計算結果標示線徑、接頭、各路電流，超過額定以紅色顯示。
 - **韌體 CLI**：依機型產生 Betaflight CLI、ArduPilot 參數或 Crazyflie／ESP-Drone 參數，並提供可輸入指令的模擬終端機（`get`、`set`、`diff`、`save`、`param set` …）。
-- **模擬飛行**：第三人稱與 FPV 視角、OSD（電壓、每芯電壓、電流、mAh、壓降、高度、速度），電壓會隨負載下降；定高模式；VTOL 可在多旋翼與固定翼之間轉換。所有零件裝好並通過檢查後才能起飛。
+- **模擬飛行**：第三人稱與 FPV 視角、OSD（電壓、每芯電壓、電流、mAh、壓降、高度、速度），電壓會隨負載下降；VTOL 可在多旋翼與固定翼之間轉換。所有零件裝好並通過檢查後才能起飛。
+  - **三種飛行模式**：定高（簡單，油門 50% 維持高度）→ 自穩 Angle（自動回正、直接油門）→ 手動 Acro（搖桿控制角速度、放開不回正，可翻滾；倒著落地會墜毀）。
+  - **穿越門競速**：依序穿過 6 個門，下一個門以綠色標示，OSD 顯示圈數、本圈時間、最佳圈與下一個門的方向；每個機型的最佳圈速存在瀏覽器。
+  - **風**：平均風速 3–5.5 m/s 加上陣風與風向擺動，OSD 顯示風速與風向；可看出定高只管高度、水平會被吹走。
+  - **觸控虛擬搖桿**（Mode 2）：手機／平板自動顯示，電腦可手動開啟；左搖桿油門（不回中）＋偏航，右搖桿俯仰＋橫滾。
 - **MAVLink 封包解析**：貼上十六進位位元組，自動判斷 MAVLink 1（0xFE）／2（0xFD），拆出標頭欄位、彩色位元組圖，用 X.25 CRC 加 CRC_EXTRA 驗證 checksum，並解碼 14 種常見訊息（HEARTBEAT、SYS_STATUS、ATTITUDE、GLOBAL_POSITION_INT、GPS_RAW_INT、COMMAND_LONG、COMMAND_ACK、VFR_HUD、RC_CHANNELS、BATTERY_STATUS、STATUSTEXT、PARAM_VALUE…）。支援連續資料流、v2 尾端截斷、簽章封包，附 16 個範例。
   - **數傳／USB 連線**：用 Web Serial（電腦版 Chrome／Edge，需 https 或 localhost）選擇 COM port 與鮑率，即時顯示飛控心跳（飛控、機型、SYSID、飛行模式、解鎖狀態）、封包速率、CRC 錯誤、掉包率與 STATUSTEXT；可每秒送地面站心跳、用 SET_MESSAGE_INTERVAL 請求資料流，並把收到的封包送進解析器。
   - **飛航儀表**：水平儀（姿態儀）、高度儀、航向儀、爬升率表，可用數傳即時資料、解析器裡的封包或示範動畫驅動。
@@ -53,7 +57,9 @@ npm test         # 單元測試（Node 18 以上，無需安裝套件）
 | ↑ ↓ ← → 或 I J K L | 俯仰／橫滾 |
 | 空白鍵 | 解鎖／上鎖（油門需歸零） |
 | X | 油門歸零 |
-| V / H / R | 切換視角／定高／重置 |
+| V / R | 切換視角／重置 |
+| H | 飛行模式：定高 → 自穩 → 手動 |
+| G / B | 競速計圈／風 |
 | T | VTOL 轉換 |
 
 ## 專案結構
@@ -68,7 +74,8 @@ js/
   build.js           組裝狀態、即時統計、測試前置條件
   cli.js             韌體參數產生與 CLI 模擬
   quiz.js            測驗題目產生
-  sim/flight.js      飛行物理（多旋翼、VTOL、油門控制）
+  sim/flight.js      飛行物理（多旋翼、VTOL、油門控制、飛行模式、風）
+  sim/race.js        穿越門競速：過門判定與圈速
   sim/render.js      Canvas 透視繪圖與 OSD
   ui/*.js            各分頁介面
 tests/               node:test 單元測試
