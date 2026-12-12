@@ -9,7 +9,7 @@ export function defaultSelection(model) {
 }
 
 export function createBuild(model) {
-  return { modelId: model.id, installed: [], checks: { smoke: false, motors: false }, motorFixes: {} };
+  return { modelId: model.id, installed: [], checks: { smoke: false, motors: false, acc: false }, motorFixes: {} };
 }
 
 export function resolveSelection(sel) {
@@ -82,6 +82,8 @@ export function remove(model, build, partId) {
   if (p.electrical || p.cat === 'motor' || p.cat === 'esc' || p.cat === 'fc') {
     checks.smoke = false; checks.motors = false;
   }
+  // 換飛控後要重新校正加速度計
+  if (p.cat === 'fc' && 'acc' in checks) checks.acc = false;
   return { build: { ...build, installed: build.installed.filter((id) => id !== partId), checks } };
 }
 
@@ -125,13 +127,18 @@ export function readiness(model, build) {
   else if (propsOn) motors = { ok: false, reason: '安全規則：馬達測試必須先拆下螺旋槳。' };
   else if (!build.checks.smoke) motors = { ok: false, reason: '請先通過冒煙測試。' };
   else motors = { ok: true };
+  let acc;
+  if (missingNonProp.length) acc = { ok: false, reason: `校正前需裝好飛控與電池等零件，尚缺：${missingNonProp.join('、')}` };
+  else if (!build.checks.smoke) acc = { ok: false, reason: '請先通過冒煙測試再通電校正。' };
+  else acc = { ok: true };
   const missingAll = model.parts.filter((p) => !has(build, p.id)).map((p) => p.name);
   let fly;
   if (missingAll.length) fly = { ok: false, reason: `所有零件都安裝完成才能飛行，尚缺：${missingAll.join('、')}` };
   else if (!build.checks.smoke) fly = { ok: false, reason: '尚未通過冒煙測試。' };
   else if (!build.checks.motors) fly = { ok: false, reason: '尚未通過馬達方向測試。' };
+  else if (!build.checks.acc) fly = { ok: false, reason: '尚未校正加速度計（自穩與定高需要知道「水平」在哪裡）。' };
   else fly = { ok: true };
-  return { smoke, motors, fly };
+  return { smoke, motors, acc, fly };
 }
 
 /**

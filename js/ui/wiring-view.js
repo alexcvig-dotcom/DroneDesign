@@ -2,6 +2,9 @@ import { CHEMISTRY } from '../data/catalog.js';
 import { motorLayout } from '../data/models.js';
 import { connectorFor } from '../cli.js';
 import { posName } from '../quiz.js';
+import { partCardHtml } from './part-card.js';
+
+let selected = null;
 
 export function wireGauge(amps) {
   const table = [[3, 28], [6, 26], [10, 22], [20, 18], [35, 16], [55, 14], [80, 12], [120, 10], [200, 8], [300, 6], [Infinity, 4]];
@@ -15,12 +18,21 @@ export function render(root, app) {
     <div class="panel-head"><h3>接線圖</h3><span class="muted">數值與設計計算機同步</span></div>
     <div class="wiring" id="wiring"></div>
     <div id="legend" class="legend"></div>
+    <div id="wcard"></div>
   </section>`;
+  selected = null;
+  root.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-part]');
+    if (!g) return;
+    selected = g.dataset.part;
+    root.querySelectorAll('.wiring-svg [data-part]').forEach((x) => x.classList.toggle('sel', x.dataset.part === selected));
+    drawCard(root, app);
+  });
   draw(root, app);
 }
 
-function box(x, y, w, h, title, lines, cls = '') {
-  return `<g class="wbox ${cls}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>
+function box(x, y, w, h, title, lines, cls = '', part = '') {
+  return `<g class="wbox ${cls}"${part ? ` data-part="${part}" role="button" tabindex="0"` : ''}><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>
     <text class="wtitle" x="${x + 12}" y="${y + 24}">${title}</text>
     ${lines.map((l, i) => `<text class="wline" x="${x + 12}" y="${y + 46 + i * 18}">${l}</text>`).join('')}</g>`;
 }
@@ -51,7 +63,7 @@ function draw(root, app) {
   const out = [];
 
   // 電池
-  out.push(box(20, H / 2 - 70, 190, 150, '電池', [b.name, `${(b.cells * chem.full).toFixed(1)} V 滿電`, `最大持續 ${r.battMaxA.toFixed(0)} A`, `接頭 ${connectorFor(mainA * 0.45)}`, battOk ? '放電能力足夠' : '⚠ C 值不足'], battOk ? '' : 'bad'));
+  out.push(box(20, H / 2 - 70, 190, 150, '電池', [b.name, `${(b.cells * chem.full).toFixed(1)} V 滿電`, `最大持續 ${r.battMaxA.toFixed(0)} A`, `接頭 ${connectorFor(mainA * 0.45)}`, battOk ? '放電能力足夠' : '⚠ C 值不足'], battOk ? '' : 'bad', 'battery'));
 
   // 配電 / 電調
   const escX = 330, escY = H / 2 - 90, escW = 200, escH = 180;
@@ -60,19 +72,19 @@ function draw(root, app) {
     ? [`每路 ${model.esc.ratingA} A`, `峰值 ${r.full.motorA.toFixed(1)} A／路`, 'PWM 直接驅動有刷馬達']
     : separate
       ? [`總電流 ${mainA.toFixed(0)} A`, `${n} 顆分離式電調`, `每顆 ${model.esc.ratingA} A`, '電源模組 → 飛控']
-      : [`額定 ${model.esc.ratingA} A × ${n}`, `滿油門 ${r.escTotalA.toFixed(0)} A`, `每路 ${r.full.motorA.toFixed(1)} A`, escOk ? '負載正常' : '⚠ 電調過載'], escOk ? '' : 'bad'));
+      : [`額定 ${model.esc.ratingA} A × ${n}`, `滿油門 ${r.escTotalA.toFixed(0)} A`, `每路 ${r.full.motorA.toFixed(1)} A`, escOk ? '負載正常' : '⚠ 電調過載'], escOk ? '' : 'bad', (separate ? model.parts.find((p) => p.cat === 'pdb')?.id : model.parts.find((p) => p.cat === 'esc' || p.isEsc)?.id) ?? ''));
   out.push(wire(210, H / 2, escX, H / 2, battOk ? 'power' : 'power bad', `${wireGauge(burstA)} AWG`, `峰值 ${mainA.toFixed(0)} A`));
 
   // 飛控
   const fcX = 330, fcY = 30, fcW = 200, fcH = 110;
   const fcPart = model.parts.find((p) => p.cat === 'fc');
-  out.push(box(fcX, fcY, fcW, fcH, fcPart?.name ?? '飛控', [{ betaflight: 'Betaflight', ardupilot: 'ArduPilot', crazyflie: 'Crazyflie 韌體', espdrone: 'ESP-Drone' }[model.firmware], `混控 ${model.layout.toUpperCase()}`, '電壓／電流感測']));
+  out.push(box(fcX, fcY, fcW, fcH, fcPart?.name ?? '飛控', [{ betaflight: 'Betaflight', ardupilot: 'ArduPilot', crazyflie: 'Crazyflie 韌體', espdrone: 'ESP-Drone' }[model.firmware], `混控 ${model.layout.toUpperCase()}`, '電壓／電流感測'], '', fcPart?.id ?? ''));
   if (!brushed) out.push(`<g class="wire signal"><path d="M${fcX + fcW / 2},${fcY + fcH} L${fcX + fcW / 2},${escY}"/><text x="${fcX + fcW / 2 + 8}" y="${(fcY + fcH + escY) / 2}">${design.prop.d < 3 ? 'DShot300' : 'DShot600'} ×${n}・電流計</text></g>`);
 
   // 周邊
   periph.forEach((p, i) => {
     const px = 20, py = 20 + i * 50;
-    out.push(`<g class="wbox mini"><rect x="${px}" y="${py}" width="230" height="42" rx="8"/><text class="wline strong" x="${px + 10}" y="${py + 18}">${p.name}</text><text class="wline dim" x="${px + 10}" y="${py + 35}">${UART[p.id]}</text></g>`);
+    out.push(`<g class="wbox mini" data-part="${p.id}" role="button" tabindex="0"><rect x="${px}" y="${py}" width="230" height="42" rx="8"/><text class="wline strong" x="${px + 10}" y="${py + 18}">${p.name}</text><text class="wline dim" x="${px + 10}" y="${py + 35}">${UART[p.id]}</text></g>`);
     out.push(wire(px + 230, py + 21, fcX, fcY + 20 + (i * 70) / Math.max(1, periph.length - 1), 'data'));
   });
 
@@ -82,12 +94,12 @@ function draw(root, app) {
     const y = 150 + i * ((H - 190) / Math.max(1, n - 1 || 1));
     const yy = n === 1 ? H / 2 : y;
     const label = `M${m.num} ${posName(m.angle)}${m.level ? (m.level === 'top' ? '上' : '下') : ''}`;
-    out.push(`<g class="wbox motor ${motorOk ? '' : 'bad'}"><circle cx="${mx + 30}" cy="${yy}" r="22"/><text class="wtitle" x="${mx + 30}" y="${yy + 5}" text-anchor="middle">M${m.num}</text>
+    out.push(`<g class="wbox motor ${motorOk ? '' : 'bad'}" data-part="${model.parts.find((p) => p.id === 'motors') ? 'motors' : ''}"><circle cx="${mx + 30}" cy="${yy}" r="22"/><text class="wtitle" x="${mx + 30}" y="${yy + 5}" text-anchor="middle">M${m.num}</text>
       <text class="wline" x="${mx + 62}" y="${yy - 4}">${label}・${m.dir}</text>
       <text class="wline dim" x="${mx + 62}" y="${yy + 14}">${design.motor.kv}KV・${r.full.motorA.toFixed(1)} A 峰值</text></g>`);
     if (separate) {
       const ex = 560, ey = yy - 14;
-      out.push(`<g class="wbox mini ${escOk ? '' : 'bad'}"><rect x="${ex}" y="${ey}" width="70" height="28" rx="6"/><text class="wline" x="${ex + 10}" y="${ey + 19}">ESC ${m.num}</text></g>`);
+      out.push(`<g class="wbox mini ${escOk ? '' : 'bad'}" data-part="esc"><rect x="${ex}" y="${ey}" width="70" height="28" rx="6"/><text class="wline" x="${ex + 10}" y="${ey + 19}">ESC ${m.num}</text></g>`);
       out.push(wire(escX + escW, H / 2, ex, yy, 'power thin', ''));
       out.push(wire(ex + 70, yy, mx + 8, yy, escOk ? 'phase' : 'phase bad', brushed ? '' : '三相'));
     } else {
@@ -102,5 +114,10 @@ function draw(root, app) {
   root.querySelector('#wiring').innerHTML = `<svg viewBox="0 0 960 ${H}" class="wiring-svg" role="img" aria-label="${model.name} 接線圖">${out.join('')}</svg>`;
   root.querySelector('#legend').innerHTML = `
     <span><i class="lg power"></i>主電源</span><span><i class="lg phase"></i>馬達相線</span><span><i class="lg signal"></i>電調訊號</span><span><i class="lg data"></i>資料／UART</span><span><i class="lg bad"></i>超過額定</span>
-    <p class="hint">線徑依滿油門電流估算。接收機 TX 接飛控 RX、RX 接 TX；圖傳天線未接上前不要通電。</p>`;
+    <p class="hint">點選方塊可查看零件說明。線徑依滿油門電流估算。接收機 TX 接飛控 RX、RX 接 TX；圖傳天線未接上前不要通電。</p>`;
+  drawCard(root, app);
+}
+
+function drawCard(root, app) {
+  root.querySelector('#wcard').innerHTML = partCardHtml(app, selected, '點選接線圖上的方塊（電池、電調、飛控、周邊、馬達）查看零件說明。');
 }

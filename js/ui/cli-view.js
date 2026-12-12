@@ -26,7 +26,19 @@ export function render(root, app) {
       <pre class="config" id="config"></pre>
       <p class="hint">電池容量、電壓警告、懸停油門與輸出限制都依設計計算機的選擇產生。電調可能過載時會自動加上 <code>motor_output_limit</code>。</p>
     </section>
-  </div>`;
+  </div>
+  <section class="panel">
+    <div class="panel-head"><h3>飛控事件紀錄</h3><button class="btn small ghost" data-act="clearlog">清除</button></div>
+    <div class="terminal fclog" id="fclog" aria-live="polite"></div>
+    <p class="hint">組裝、通電、校正、解鎖、墜毀、圈速……每個動作都會留下紀錄，就像飛控的黑盒子。真實飛控可在 Betaflight 的 Blackbox 或 ArduPilot 的 .bin 日誌看到類似內容。</p>
+  </section>`;
+  const drawLog = () => {
+    const el = root.querySelector('#fclog');
+    const rows = app.state.fcLog ?? [];
+    el.innerHTML = rows.length ? rows.map((r) => `<div class="${r.kind === 'bad' ? 'e' : r.kind === 'good' ? 'g' : ''}"><span class="c">[${r.t}]</span> ${esc(r.text)}</div>`).join('') : '<div class="c"># 尚無紀錄。去組裝、通電檢查或模擬飛行看看。</div>';
+    el.scrollTop = el.scrollHeight;
+  };
+  app.onLog(drawLog);
 
   const out = root.querySelector('#out');
   const input = root.querySelector('#cmd');
@@ -47,6 +59,11 @@ export function render(root, app) {
     if (res.state.reset) app.setCli({ params: generateParams(model, app.report.design, app.report), dirty: false });
     else app.setCli(res.state);
     if (cmd) { hist.push(cmd); hIdx = hist.length; }
+    const c = cmd.trim().toLowerCase();
+    if (c === 'save' || c === 'param save' || c === 'param persist' || c === 'param write') {
+      app.log(`CLI：${cmd.trim()}，設定已寫入飛控`, 'good');
+      app.task('cli');
+    }
     lines = lines.slice(-300);
     draw();
   };
@@ -66,7 +83,9 @@ export function render(root, app) {
       app.setCli({ params: generateParams(model, app.report.design, app.report), dirty: false });
       lines.push('# 已依目前設計重新產生參數'); draw();
     }
+    if (act === 'clearlog') { app.state.fcLog = []; app.log('紀錄已清除'); }
     if (e.target.closest('#term')) input.focus();
   });
   draw();
+  drawLog();
 }

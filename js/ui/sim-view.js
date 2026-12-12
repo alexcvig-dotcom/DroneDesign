@@ -104,7 +104,31 @@ export function render(root, app) {
     el.textContent = m; el.classList.add('show');
     clearTimeout(msgTimer); msgTimer = setTimeout(() => el.classList.remove('show'), 1800);
   };
+  // 練習任務的飛行紀錄
+  let tr = { air: { althold: 0, angle: 0, acro: 0 }, windAir: 0, flown: 0, maxDist: 0, crashed: false };
+  const track = (dt) => {
+    if (sim.crashed && !tr.crashed) { tr.crashed = true; app.log(`墜毀：${sim.crashReason}`, 'bad'); }
+    const airborne = sim.armed && sim.pos[1] > 0.3;
+    if (airborne) {
+      const m = flightModeOf(sim);
+      tr.air[m] += dt; tr.flown += dt;
+      if (sim.wind.on) tr.windAir += dt;
+      tr.maxDist = Math.max(tr.maxDist, Math.hypot(sim.pos[0], sim.pos[2]));
+      if (tr.air.althold >= 20) app.task('hover');
+      if (tr.air.angle >= 20) app.task('angle');
+      if (sim.acro && (Math.abs(sim.roll) > 2.6 || Math.abs(sim.pitch) > 2.6)) app.task('flip');
+      if (tr.windAir >= 30) app.task('wind');
+      if (sim.mode === 'fw') app.task('fw');
+    }
+    if (!sim.armed && !sim.crashed && sim.pos[1] <= 0 && tr.flown > 5) {
+      app.task('land');
+      if (tr.maxDist > 100 && Math.hypot(sim.pos[0], sim.pos[2]) < 15) app.task('far');
+      app.log(`降落上鎖：飛行 ${tr.flown.toFixed(0)} 秒、最遠 ${tr.maxDist.toFixed(0)} m、用電 ${Math.round(sim.mAh)} mAh`);
+      tr.flown = 0; tr.maxDist = 0;
+    }
+  };
   const reset = () => {
+    tr = { air: { althold: 0, angle: 0, acro: 0 }, windAir: 0, flown: 0, maxDist: 0, crashed: false };
     sim = createSim(model, design, mass, { flightMode: flightModeOf(sim), wind: sim.wind.on, windSeed: Math.floor(Math.random() * 1000) });
     if (race) race = createRace(gates);
     camState.yaw = 0; say('已重置'); refresh();
@@ -119,6 +143,8 @@ export function render(root, app) {
     sticks.setVisible(sticksOn);
     renderBoard();
   };
+  let lastMode = null;
+  const logMode = () => { const m = flightModeOf(sim); if (m !== lastMode) { lastMode = m; app.log(`飛行模式：${FLIGHT_MODES.find((x) => x.id === m).osd}`); } };
   const renderBoard = () => {
     const el = root.querySelector('#raceboard');
     el.hidden = !race;
@@ -130,16 +156,16 @@ export function render(root, app) {
       ${race.laps.length ? `<ol>${race.laps.map((t) => `<li>${t.toFixed(2)} 秒${t === race.best ? '（本次最佳）' : ''}</li>`).join('')}</ol>` : ''}`;
   };
   const actions = {
-    arm: () => say(arm(sim)),
+    arm: () => { const m = arm(sim); say(m); app.log(m === '已解鎖' ? `ARMED（${FLIGHT_MODES.find((x) => x.id === flightModeOf(sim)).osd}）` : m === '已上鎖' ? 'DISARMED' : `解鎖被拒：${m}`, m === '已解鎖' || m === '已上鎖' ? '' : 'bad'); },
     view: () => { fpv = !fpv; root.querySelector('#viewname').textContent = fpv ? 'FPV 第一人稱' : '第三人稱'; },
-    mode: () => { say(cycleFlightMode(sim)); refresh(); },
+    mode: () => { say(cycleFlightMode(sim)); logMode(); refresh(); },
     race: () => {
       race = race ? null : createRace(gates);
-      say(race ? '競速開始：先穿過亮綠色的門' : '競速關閉'); refresh();
+      say(race ? '競速開始：先穿過亮綠色的門' : '競速關閉'); app.log(race ? '競速模式開啟' : '競速模式關閉'); refresh();
     },
-    wind: () => { say(setWind(sim, !sim.wind.on)); refresh(); },
+    wind: () => { const m = setWind(sim, !sim.wind.on); say(m); app.log(m); refresh(); },
     sticks: () => { sticksOn = !sticksOn; refresh(); },
-    trans: () => say(toggleTransition(sim)),
+    trans: () => { const m = toggleTransition(sim); say(m); app.log(`VTOL：${m}`); },
     reset,
     cut: () => sim.throttle.set(0),
   };
@@ -174,7 +200,7 @@ export function render(root, app) {
 
   root.addEventListener('click', (e) => {
     const m = e.target.closest('[data-mode]')?.dataset.mode;
-    if (m) { say(setFlightMode(sim, m)); refresh(); canvas.focus(); return; }
+    if (m) { say(setFlightMode(sim, m)); logMode(); refresh(); canvas.focus(); return; }
     const a = e.target.closest('[data-act]')?.dataset.act; if (a) { actions[a](); canvas.focus(); }
   });
   const sticks = mountSticks(root.querySelector('.sim-canvas-wrap'), {
@@ -225,11 +251,17 @@ export function render(root, app) {
       const wasMode = sim.mode;
       step(sim, input, DT);
       acc -= DT;
-      if (wasMode !== sim.mode) refresh();
+      if (wasMode !== sim.mode) { refresh(); app.log(`VTOL 模式：${sim.mode === 'fw' ? '固定翼巡航' : sim.mode === 'transition' ? '轉換中' : '多旋翼'}`); }
+      track(DT);
       if (race && sim.armed) {
         const ev = updateRace(race, prev, sim.pos, sim.time);
         if (ev) {
           say(ev);
+          if (/圈/.test(ev)) {
+            app.log(`競速：${ev}`, 'good');
+            app.task('lap');
+            if (race.laps[race.laps.length - 1] < 25) app.task('lap20');
+          }
           if (race.best != null && (best[model.id] == null || race.best < best[model.id])) { best[model.id] = race.best; saveBest(best); }
           renderBoard();
         }

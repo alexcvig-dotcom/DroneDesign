@@ -1,6 +1,7 @@
 import { MOTORS, PROPS, BATTERIES, CHEMISTRY } from '../data/catalog.js';
 import { operatingPoint, formatMass, formatMinutes } from '../physics.js';
 import { partWeight, partQty } from '../build.js';
+import { costBreakdown, formatNT } from '../cost.js';
 
 export function render(root, app) {
   root.innerHTML = `<div class="grid-calc">
@@ -10,7 +11,8 @@ export function render(root, app) {
   <div class="grid-2">
     <section class="panel" id="curve"></section>
     <section class="panel" id="weights"></section>
-  </div>`;
+  </div>
+  <section class="panel" id="cost"></section>`;
   root.addEventListener('change', (e) => {
     const k = e.target.dataset.sel;
     if (!k) return;
@@ -88,4 +90,18 @@ function draw(root, app) {
   root.querySelector('#weights').innerHTML = `
     <div class="panel-head"><h3>重量分佈</h3><strong>${formatMass(total)}</strong></div>
     <ul class="weights">${parts.map(({ p, w }) => `<li><span>${p.name}${partQty(model, p) > 1 ? ` ×${partQty(model, p)}` : ''}</span><span class="wbar"><i style="width:${(w / total) * 100}%"></i></span><strong>${formatMass(w)}</strong></li>`).join('')}</ul>`;
+
+  const c = costBreakdown(model, sel);
+  root.querySelector('#cost').innerHTML = `
+    <div class="panel-head"><h3>成本估算</h3><strong>${formatNT(c.total)}</strong></div>
+    <div class="grid-2 cost-grid">
+      <table class="table"><thead><tr><th>分類</th><th>零件數</th><th>小計</th></tr></thead><tbody>
+        ${Object.values(c.groups).map((g) => `<tr><td>${g.label}</td><td>${g.count}</td><td>${formatNT(g.total)}</td></tr>`).join('')}
+        <tr class="total"><td><strong>合計（約）</strong></td><td>${c.rows.length}</td><td><strong>${formatNT(c.total)}</strong></td></tr>
+      </tbody></table>
+      <table class="table"><thead><tr><th>零件</th><th>數量</th><th>單價</th><th>小計</th></tr></thead><tbody>
+        ${[...c.rows].sort((a, b) => b.total - a.total).map((r) => `<tr><td>${r.name}</td><td>${r.qty}</td><td>${r.unit ? formatNT(r.unit) : '—'}</td><td>${r.total ? formatNT(r.total) : '含在其他零件'}</td></tr>`).join('')}
+      </tbody></table>
+    </div>
+    <p class="hint">教學用參考價（新台幣），依規格粗估，不含遙控器、眼鏡、充電器與運費。換電池、馬達或螺旋槳後會即時更新。</p>`;
 }
