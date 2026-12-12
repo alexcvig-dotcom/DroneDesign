@@ -93,3 +93,23 @@ test('P0-6 5 吋機選 6 吋槳出現不相容警告；低 C 電池出現每芯�
   }
   assert.ok(BATTERIES.b6s1300lc);
 });
+
+test('P1-7 param set 範圍檢查：容量偏離警告、超出範圍拒絕、非數字拒絕', async () => {
+  const { runCommand } = await import('../js/cli.js');
+  const m = MODEL_BY_ID.trainer;
+  const r = designReport(m, defaultSelection(m));
+  const state = { params: generateParams(m, r.design, r), dirty: false };
+  let res = runCommand(m, state, 'param set BATT_CAPACITY 9999');
+  assert.match(res.output.join('\n'), /警告/);
+  res = runCommand(m, state, 'param set MOT_THST_HOVER 5');
+  assert.match(res.output.join('\n'), /超出合理範圍/);
+  assert.equal(res.state.params.find((p) => p.key === 'MOT_THST_HOVER').value, state.params.find((p) => p.key === 'MOT_THST_HOVER').value);
+  res = runCommand(m, state, 'param set BATT_CAPACITY abc');
+  assert.match(res.output.join('\n'), /必須是數字/);
+  res = runCommand(m, state, 'param set BATT_CAPACITY 3300');
+  assert.doesNotMatch(res.output.join('\n'), /警告|錯誤/);
+  const f = MODEL_BY_ID.fpv5;
+  const rf = designReport(f, defaultSelection(f));
+  res = runCommand(f, { params: generateParams(f, rf.design, rf), dirty: false }, 'set motor_output_limit = 150');
+  assert.match(res.output.join('\n'), /ERROR/);
+});

@@ -84,19 +84,19 @@ function doToggle(app, id, wantInstall) {
   const p = model.parts.find((x) => x.id === id);
   focus = id;
   if (id === 'props' && app.power) {
-    const msg = '安全規則：裝／拆螺旋槳前先拔下電池（到「通電檢查」拔電）。';
-    addLog(msg, 'bad'); app.toast(msg, 'bad');
+    addLog('安全規則：裝／拆螺旋槳前先拔下電池（到「通電檢查」拔電）。', 'bad');
     return;
   }
   const res = wantInstall ? install(model, app.build, id) : remove(model, app.build, id);
   if (res.error) {
+    // 錯誤只顯示在零件清單下方的紀錄，不再重複跳 toast
     addLog(`${wantInstall ? '無法安裝' : '無法拆下'}「${p.name}」：${res.error}`, 'bad');
-    app.toast(res.error, 'bad');
     return;
   }
   if (wantInstall && isPropPart(model, id) && !app.build.checks.motors) {
     app.toast('提醒：螺旋槳通常等馬達方向測試通過後再裝；裝著槳不能做馬達測試。', 'warn');
   }
+  log = log.filter((l) => l.kind !== 'bad'); // 操作成功後清掉舊的錯誤
   const lostChecks = !wantInstall && (app.build.checks.smoke || app.build.checks.motors) && !(res.build.checks.smoke || res.build.checks.motors);
   app.setBuild(res.build);
   app.log(`${wantInstall ? '安裝' : '拆下'} ${p.name}`);

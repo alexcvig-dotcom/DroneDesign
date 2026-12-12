@@ -69,6 +69,52 @@ export function mainPowerSpec(model, report) {
 
 export { connectorFor };
 
+/**
+ * 參數的合理範圍（教學用）。min/max 超出就拒絕；ref 為依目前設計算出的值，
+ * 偏離太多（例如電池容量）時接受但警告。
+ */
+export function paramRule(key, value, { cells, chem }) {
+  const k = key.replace(/^Q_M_/, 'MOT_').replace(/^Q_/, '');
+  const v = Number(value);
+  const maxPack = (cells * chem.full + 0.5).toFixed(1);
+  const R = {
+    bat_capacity: { min: 0, max: 50000, ref: v, unit: 'mAh' },
+    BATT_CAPACITY: { min: 0, max: 100000, ref: v, unit: 'mAh' },
+    motor_output_limit: { min: 1, max: 100, unit: '%' },
+    vbat_max_cell_voltage: { min: 370, max: 460, unit: '（0.01 V）' },
+    vbat_warning_cell_voltage: { min: 280, max: 420, unit: '（0.01 V）' },
+    vbat_min_cell_voltage: { min: 250, max: 400, unit: '（0.01 V）' },
+    hover_throttle: { min: 1000, max: 2000, unit: 'µs' },
+    motor_poles: { min: 2, max: 40 },
+    small_angle: { min: 0, max: 180, unit: '°' },
+    MOT_THST_HOVER: { min: 0.125, max: 0.6875, ref: v },
+    MOT_PWM_TYPE: { min: 0, max: 9 },
+    MOT_BAT_VOLT_MAX: { min: 0, max: Number(maxPack), unit: 'V' },
+    MOT_BAT_VOLT_MIN: { min: 0, max: Number(maxPack), unit: 'V' },
+    BATT_LOW_VOLT: { min: 0, max: Number(maxPack), unit: 'V' },
+    BATT_CRT_VOLT: { min: 0, max: Number(maxPack), unit: 'V' },
+    FRAME_CLASS: { min: 0, max: 17 },
+    INS_HNTCH_FREQ: { min: 10, max: 495, unit: 'Hz' },
+    'pm.lowVoltage': { min: 2.5, max: 4.35, unit: 'V' },
+    'pm.criticalLowVoltage': { min: 2.5, max: 4.35, unit: 'V' },
+    'posCtlPid.thrustBase': { min: 0, max: 65535 },
+  }[k];
+  return R ?? (Number.isFinite(v) && String(value).trim() !== '' ? { numeric: true } : null);
+}
+
+/** 檢查使用者輸入的參數值。回傳 { error } 拒絕、{ warn } 接受但警告，或 {}。 */
+export function checkParamValue(p, raw) {
+  const numeric = p.min != null || p.numeric;
+  if (!numeric) return {};
+  const v = Number(raw);
+  if (!Number.isFinite(v) || String(raw).trim() === '') return { error: `${p.key} 必須是數字（收到「${raw}」）` };
+  if (p.min != null && (v < p.min || v > p.max)) return { error: `${p.key} = ${raw} 超出合理範圍 ${p.min}–${p.max}${p.unit ?? ''}，未寫入` };
+  if (p.ref && (v > p.ref * 1.5 || v < p.ref / 1.5)) {
+    return { warn: `警告：${p.key} = ${raw}${p.unit ?? ''} 和目前設計的 ${p.ref}${p.unit ?? ''} 差很多，請確認（例如電池容量要填實際電池的 mAh，否則剩餘電量與低電量保護會不準）` };
+  }
+  return {};
+}
+
 /** 產生參數表：[{ key, value, comment }] */
 export function generateParams(model, design, report) {
   const b = design.battery;
@@ -78,7 +124,7 @@ export function generateParams(model, design, report) {
   const limit = safeOutputLimit(design);
   const fw = model.firmware;
   const P = [];
-  const add = (key, value, comment = '') => P.push({ key, value: String(value), comment });
+  const add = (key, value, comment = '') => P.push({ key, value: String(value), comment, ...(paramRule(key, value, { cells, chem }) ?? {}) });
 
   if (fw === 'betaflight') {
     const proto = escProtocol(model, design);
@@ -140,13 +186,15 @@ export function generateParams(model, design, report) {
   return P;
 }
 
-export function firmwareInfo(model) {
-  return {
+export function firmwareInfo(model, design) {
+  const mAh = design?.battery?.mAh;
+  const info = {
     betaflight: { title: 'Betaflight CLI', prompt: '# ', save: 'save', hint: '輸入 help 查看指令；例：set motor_output_limit = 90' },
-    ardupilot: { title: 'ArduPilot 參數（MAVProxy 風格）', prompt: 'STABILIZE> ', save: 'param save', hint: '輸入 help 查看指令；例：param set BATT_CAPACITY 16000' },
+    ardupilot: { title: 'ArduPilot 參數（MAVProxy 風格）', prompt: 'STABILIZE> ', save: 'param save', hint: `輸入 help 查看指令；例：param set BATT_CAPACITY ${mAh ?? 3300}（這台的電池容量）` },
     crazyflie: { title: 'Crazyflie 參數（cfclient 風格）', prompt: 'cf> ', save: 'param persist', hint: '輸入 help 查看指令；例：param set pm.lowVoltage 3.2' },
     espdrone: { title: 'ESP-Drone 參數控制台', prompt: 'esp> ', save: 'param persist', hint: '輸入 help 查看指令；例：param set stabilizer.controller 1' },
-  }[model.firmware];
+  };
+  return info[model.firmware];
 }
 
 /** 產生完整設定文字（diff 形式）。 */
@@ -212,7 +260,11 @@ export function runCommand(model, state, input) {
       else {
         const p = find(m[1]);
         if (!p) out.push(`###ERROR: 未知的參數 ${m[1]}###`);
-        else { p.value = m[2].trim(); dirty = true; out.push(`${p.key} set to ${p.value}`); }
+        else {
+          const chk = checkParamValue(p, m[2].trim());
+          if (chk.error) out.push(`###ERROR: ${chk.error}###`);
+          else { p.value = m[2].trim(); dirty = true; out.push(`${p.key} set to ${p.value}`); if (chk.warn) out.push(chk.warn); }
+        }
       }
     } else if (h === 'mixer') {
       const p = find('mixer');
@@ -237,7 +289,11 @@ export function runCommand(model, state, input) {
     } else if (sub === 'set') {
       const p = find(rest[1] ?? '');
       if (!p || rest[2] == null) out.push(p ? '語法：param set <名稱> <值>' : `找不到參數 ${rest[1] ?? ''}`);
-      else { p.value = rest[2]; dirty = true; out.push(`${p.key} = ${p.value}`); }
+      else {
+        const chk = checkParamValue(p, rest[2]);
+        if (chk.error) out.push(`錯誤：${chk.error}`);
+        else { p.value = rest[2]; dirty = true; out.push(`${p.key} = ${p.value}`); if (chk.warn) out.push(chk.warn); }
+      }
     } else if (sub === 'diff') {
       out.push(...renderConfig(model, params).split('\n'));
     } else if (sub === 'save' || sub === 'persist') {

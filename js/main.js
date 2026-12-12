@@ -1,5 +1,5 @@
 import { MODELS, MODEL_BY_ID } from './data/models.js';
-import { createBuild, defaultSelection, liveStats, designReport, readiness } from './build.js';
+import { createBuild, defaultSelection, liveStats, designReport, readiness, isReadyForChecks } from './build.js';
 import { formatMass, formatMinutes } from './physics.js';
 import { droneIcon } from './ui/drone-svg.js';
 import { DRONE_PHOTOS } from './data/media.js';
@@ -34,7 +34,10 @@ function loadStore() {
 }
 
 const store = loadStore();
+// 全新使用者（沒有任何存檔）：顯示新手引導、預設 450 教學機與組裝頁
+const firstVisit = !store.current && !Object.keys(store.models ?? {}).length;
 store.models ??= {};
+const BEGINNER_ID = 'trainer';
 
 function modelState(id) {
   const model = MODEL_BY_ID[id];
@@ -81,7 +84,7 @@ export const app = {
     const d = new Date();
     const t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
     const st = this.state;
-    st.fcLog = [...(st.fcLog ?? []), { t, text, kind }].slice(-120);
+    st.fcLog = [...(st.fcLog ?? []), { t, text, kind, m: this.model.id }].slice(-120);
     save();
     logListeners.forEach((f) => f());
   },
@@ -107,26 +110,83 @@ function save() {
 }
 
 let toastTimer;
+/** 短暫訊息：顯示在畫面上方、不擋點擊（只有關閉鈕可點），錯誤停留久一點。 */
 function toast(msg, kind = 'info') {
   const el = document.getElementById('toast');
-  el.textContent = msg;
+  el.innerHTML = '';
+  const t = document.createElement('span');
+  t.textContent = msg;
+  const x = document.createElement('button');
+  x.className = 'toast-x'; x.type = 'button'; x.setAttribute('aria-label', '關閉訊息'); x.textContent = '×';
+  x.addEventListener('click', () => { el.className = 'toast'; clearTimeout(toastTimer); });
+  el.append(t, x);
   el.className = `toast show ${kind}`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = 'toast'; }, 2600);
+  toastTimer = setTimeout(() => { el.className = 'toast'; }, kind === 'bad' ? 4000 : 2600);
+}
+
+/** 機型卡的狀態標記：✓ 已組裝（不含槳）、★ 練習任務全部完成。 */
+function cardMarks(m) {
+  const st = store.models[m.id];
+  const built = st?.build && isReadyForChecks(m, st.build);
+  const allTasks = st?.tasks && progress(m, st.tasks).complete;
+  return `${built ? '<i class="mk built" title="已組裝（不含槳）">✓</i>' : ''}${allTasks ? '<i class="mk star" title="練習任務全部完成">★</i>' : ''}`;
 }
 
 function renderPicker() {
   const nav = document.getElementById('model-picker');
   nav.innerHTML = MODELS.map((m) => {
-    const st = store.models[m.id];
-    const done = st?.build && st.build.installed.length === m.parts.length;
-    return `<button class="model-card ${m.id === app.model.id ? 'active' : ''}" data-model="${m.id}" title="${m.name}">
+    const active = m.id === app.model.id;
+    return `<button class="model-card ${active ? 'active' : ''}" data-model="${m.id}" title="${m.name}${active ? '（目前選擇）' : ''}" aria-pressed="${active}">
+      ${m.id === BEGINNER_ID ? '<span class="rec">新手建議</span>' : ''}
       <span class="icon">${droneIcon(m)}</span>
       <span class="label">${m.short}</span>
-      <span class="cat">${m.category}${done ? ' · ✓' : ''}</span>
+      <span class="cat">${m.category}<span class="marks">${cardMarks(m)}</span></span>
     </button>`;
   }).join('');
+  revealActive('model-picker', '.model-card.active');
 }
+
+/** 把選中的卡片／分頁捲進可視範圍（只捲水平，不動整頁）。 */
+function revealActive(id, sel) {
+  const box = document.getElementById(id);
+  const el = box?.querySelector(sel);
+  if (!el) return;
+  const l = el.offsetLeft - box.offsetLeft;
+  if (l < box.scrollLeft || l + el.offsetWidth > box.scrollLeft + box.clientWidth) {
+    box.scrollLeft = Math.max(0, l - (box.clientWidth - el.offsetWidth) / 2);
+  }
+  updateFade(box);
+}
+
+/** 橫捲列的邊緣漸層：還有內容可以捲時顯示。 */
+function updateFade(box) {
+  const wrap = box.parentElement;
+  wrap.classList.toggle('more-left', box.scrollLeft > 4);
+  wrap.classList.toggle('more-right', box.scrollLeft + box.clientWidth < box.scrollWidth - 4);
+}
+for (const id of ['model-picker', 'tabs']) {
+  const box = document.getElementById(id);
+  box.addEventListener('scroll', () => updateFade(box), { passive: true });
+}
+window.addEventListener('resize', () => ['model-picker', 'tabs'].forEach((id) => updateFade(document.getElementById(id))));
+
+function renderIntro() {
+  const el = document.getElementById('intro');
+  el.hidden = !!store.introDismissed;
+  if (el.hidden) return;
+  el.innerHTML = `<div class="intro-head"><strong>第一次使用？跟著 3 步驟走</strong><button class="link" data-intro="close" aria-label="關閉新手引導">知道了，關閉</button></div>
+    <ol class="intro-steps">
+      <li><b>1 選機型</b>：新手建議從 <button class="link" data-intro="trainer">450 教學機</button> 開始。</li>
+      <li><b>2 組裝 → 通電檢查</b>：在「組裝／拆解」裝好螺旋槳以外的零件，再到「通電檢查」做冒煙測試、馬達方向測試與校正。</li>
+      <li><b>3 模擬飛行</b>：檢查全部通過、裝上螺旋槳後，就能到「模擬飛行」試飛。</li>
+    </ol>`;
+}
+document.getElementById('intro').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-intro]')?.dataset.intro;
+  if (a === 'close') { store.introDismissed = true; save(); renderIntro(); }
+  if (a === 'trainer') { app.tab = 'build'; selectModel(BEGINNER_ID); }
+});
 
 function renderHead() {
   const m = app.model;
@@ -154,13 +214,14 @@ export function renderStats() {
     item('組裝', `${s.installedCount}/${s.totalParts}`, s.complete ? 'good' : ''),
     item('可飛行', r.fly.ok ? '是' : '否', r.fly.ok ? 'good' : 'muted', r.fly.reason ?? ''),
   ].join('');
-  const card = document.querySelector(`.model-card[data-model="${app.model.id}"] .cat`);
-  if (card) card.textContent = `${app.model.category}${s.complete ? ' · ✓' : ''}`;
+  const marks = document.querySelector(`.model-card[data-model="${app.model.id}"] .marks`);
+  if (marks) marks.innerHTML = cardMarks(app.model);
 }
 
 let current = null;
 function renderTabs() {
   document.getElementById('tabs').innerHTML = TABS.map((t) => `<button role="tab" aria-selected="${t.id === app.tab}" class="tab ${t.id === app.tab ? 'active' : ''}" data-tab="${t.id}">${t.label}</button>`).join('');
+  revealActive('tabs', '.tab.active');
 }
 
 function selectTab(id) {
@@ -200,7 +261,7 @@ document.getElementById('tabs').addEventListener('click', (e) => {
   if (b) selectTab(b.dataset.tab);
 });
 document.getElementById('reset-all').addEventListener('click', () => {
-  store.models = {}; save(); selectModel(app.model.id); toast('已重設所有機型的進度');
+  store.models = {}; store.introDismissed = false; app.tab = 'build'; save(); renderIntro(); selectModel(app.model.id); toast('已重設所有機型的進度');
 });
 
 const TAB_IDS = TABS.map((t) => t.id);
@@ -213,6 +274,9 @@ function applyHash() {
 }
 window.addEventListener('hashchange', applyHash);
 
-store.current = MODEL_BY_ID[store.current] ? store.current : MODELS[0].id;
+store.current = MODEL_BY_ID[store.current] ? store.current : firstVisit ? BEGINNER_ID : MODELS[0].id;
 app.tab = TABS.some((t) => t.id === store.tab) ? store.tab : 'build';
+// 沒有存檔時一律從可以操作的組裝頁開始（模擬飛行等頁面要先完成組裝與檢查）
+if (firstVisit) app.tab = 'build';
+renderIntro();
 if (!applyHash()) selectModel(store.current);

@@ -4,8 +4,9 @@ function esc(s) { return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;'
 
 export function render(root, app) {
   const { model } = app;
-  const info = firmwareInfo(model);
-  if (!app.state.cli) app.setCli({ params: generateParams(model, app.report.design, app.report), dirty: false });
+  const info = firmwareInfo(model, app.report.design);
+  // 舊版存檔的參數沒有範圍資料，重新產生一次才能做輸入檢查
+  if (!app.state.cli || !app.state.cli.params.some((p) => 'min' in p || p.numeric)) app.setCli({ params: generateParams(model, app.report.design, app.report), dirty: false });
   let lines = [`# ${info.title}・${model.name}`, `# ${info.hint}`];
   const hist = [];
   let hIdx = 0;
@@ -15,7 +16,7 @@ export function render(root, app) {
       <div class="panel-head"><h3>${info.title}</h3><span id="dirty" class="badge"></span></div>
       <div class="terminal" id="term" tabindex="0">
         <div id="out"></div>
-        <div class="prompt-line"><span>${esc(info.prompt)}</span><input id="cmd" autocomplete="off" spellcheck="false" aria-label="CLI 指令" /></div>
+        <div class="prompt-line"><span>${esc(info.prompt)}</span><input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="CLI 指令" placeholder="在這裡輸入指令，例如 help，按 Enter 執行" /></div>
       </div>
       <div class="btn-row">
         ${['help', model.firmware === 'betaflight' ? 'diff' : 'param diff', model.firmware === 'betaflight' ? 'get vbat' : 'param show BATT', info.save].map((c) => `<button class="btn small ghost" data-cmd="${c}">${c}</button>`).join('')}
@@ -23,18 +24,19 @@ export function render(root, app) {
     </section>
     <section class="panel">
       <div class="panel-head"><h3>由計算機產生的設定</h3><div class="btn-row"><button class="btn small" data-act="copy">複製</button><button class="btn small ghost" data-act="regen">重新產生</button></div></div>
+      <p class="scroll-hint">← 設定較寬，可左右捲動 →</p>
       <pre class="config" id="config"></pre>
       <p class="hint">電池容量、電壓警告、懸停油門與輸出限制都依設計計算機的選擇產生。電調可能過載時會自動加上 <code>motor_output_limit</code>。</p>
     </section>
   </div>
   <section class="panel">
-    <div class="panel-head"><h3>飛控事件紀錄</h3><button class="btn small ghost" data-act="clearlog">清除</button></div>
+    <div class="panel-head"><h3>飛控事件紀錄・${model.short}</h3><button class="btn small ghost" data-act="clearlog">清除</button></div>
     <div class="terminal fclog" id="fclog" aria-live="polite"></div>
-    <p class="hint">組裝、通電、校正、解鎖、墜毀、圈速……每個動作都會留下紀錄，就像飛控的黑盒子。真實飛控可在 Betaflight 的 Blackbox 或 ArduPilot 的 .bin 日誌看到類似內容。</p>
+    <p class="hint">每個機型各自一份紀錄，這裡只顯示「${model.name}」。組裝、通電、校正、解鎖、墜毀、圈速……每個動作都會留下紀錄，就像飛控的黑盒子。真實飛控可在 Betaflight 的 Blackbox 或 ArduPilot 的 .bin 日誌看到類似內容。</p>
   </section>`;
   const drawLog = () => {
     const el = root.querySelector('#fclog');
-    const rows = app.state.fcLog ?? [];
+    const rows = (app.state.fcLog ?? []).filter((r) => !r.m || r.m === model.id);
     el.innerHTML = rows.length ? rows.map((r) => `<div class="${r.kind === 'bad' ? 'e' : r.kind === 'good' ? 'g' : ''}"><span class="c">[${r.t}]</span> ${esc(r.text)}</div>`).join('') : '<div class="c"># 尚無紀錄。去組裝、通電檢查或模擬飛行看看。</div>';
     el.scrollTop = el.scrollHeight;
   };

@@ -13,12 +13,22 @@ const UART = { rx: 'UART1（CRSF）', vtx: 'UART2（MSP／SmartAudio）', gps: '
 export function render(root, app) {
   root.innerHTML = `<section class="panel">
     <div class="panel-head"><h3>接線圖</h3><span class="muted">數值與設計計算機同步</span></div>
+    <div class="wiring-tools"><button class="btn small ghost" data-act="zoom" aria-pressed="false">🔍 放大檢視</button><span class="hint" id="zoomhint">已縮放成整張圖；按放大可看清文字（再左右捲動）。</span></div>
     <div class="wiring" id="wiring"></div>
     <div id="legend" class="legend"></div>
     <div id="wcard"></div>
   </section>`;
   selected = null;
   root.addEventListener('click', (e) => {
+    if (e.target.closest('[data-act="zoom"]')) {
+      const w = root.querySelector('#wiring');
+      const on = w.classList.toggle('zoomed');
+      const b = e.target.closest('[data-act="zoom"]');
+      b.textContent = on ? '↔ 縮放成整張' : '🔍 放大檢視';
+      b.setAttribute('aria-pressed', on);
+      root.querySelector('#zoomhint').textContent = on ? '左右捲動查看；按「縮放成整張」回到全圖。' : '已縮放成整張圖；按放大可看清文字（再左右捲動）。';
+      return;
+    }
     const g = e.target.closest('[data-part]');
     if (!g) return;
     selected = g.dataset.part;
@@ -110,7 +120,7 @@ function draw(root, app) {
 
   root.querySelector('#wiring').innerHTML = `<svg viewBox="0 0 960 ${H}" class="wiring-svg" role="img" aria-label="${model.name} 接線圖">${out.join('')}</svg>`;
   root.querySelector('#legend').innerHTML = `
-    <span><i class="lg power"></i>主電源</span><span><i class="lg phase"></i>馬達相線</span><span><i class="lg signal"></i>電調訊號</span><span><i class="lg data"></i>資料／UART</span><span><i class="lg bad"></i>超過額定</span>
+    ${[['power', '主電源（粗實線）'], ['phase', '馬達相線'], ['signal', `電調訊號 ${escProtocol(model, design).name}（虛線）`], ['data', '資料／UART（細線）'], ['bad', '⚠ 超過額定（洋紅點線）']].map(([c, t]) => `<span class="${c}"><svg viewBox="0 0 30 10" aria-hidden="true"><line x1="2" y1="5" x2="28" y2="5"/></svg>${t}</span>`).join('')}
     <p class="hint">主電源：${pw.note}</p>
     <p class="hint">點選方塊可查看零件說明。接收機 TX 接飛控 RX、RX 接 TX；圖傳天線未接上前不要通電。</p>`;
   drawCard(root, app);

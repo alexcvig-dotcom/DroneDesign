@@ -80,7 +80,6 @@ function onClick(e, root, app) {
       level.bad = true;
       level.msg = `校正失敗的示範：機體傾斜 ${tilt.toFixed(1)}° 時校正，飛控會把「歪的」當成水平，自穩模式放開搖桿也會一直往一邊飄。請先放平再校正。`;
       app.log(`ACC 校正被拒：傾斜 ${tilt.toFixed(1)}°`, 'bad');
-      app.toast('機體不水平，不能校正', 'bad');
       return draw(root, app);
     }
     app.setBuild({ ...app.build, checks: { ...app.build.checks, acc: true } });
@@ -108,9 +107,15 @@ function onClick(e, root, app) {
   if (act === 'spin') {
     app.log(`馬達測試：M${m.num} 以 5% 油門轉動`);
     mt.motors.forEach((x) => { x.spinning = false; });
-    m.spinning = true; m.asked = true;
-    mt.msg = `馬達 ${m.num}（${posName(m.angle)}）正在轉動，應為${dirName(m.dir)}。實際轉向正確嗎？`;
-    timers.push(setTimeout(() => { m.spinning = false; draw(root, app); }, 2500));
+    m.spinning = true; m.asked = true; m.observed = false;
+    mt.msg = `馬達 ${m.num}（${posName(m.angle)}）正在轉動，應為${dirName(m.dir)}。觀察中…轉完後再判斷轉向是否正確。`;
+    timers.push(setTimeout(() => {
+      m.spinning = false; m.observed = true;
+      mt.msg = `馬達 ${m.num} 轉完了。和綠色（應有）箭頭比較，實際轉向正確嗎？`;
+      draw(root, app);
+    }, 2500));
+  } else if ((act === 'ok' || act === 'wrong') && (m.spinning || !m.observed)) {
+    mt.msg = m.spinning ? `馬達 ${m.num} 還在轉，觀察完再判斷。` : `請先按「轉動」觀察馬達 ${m.num}，再判斷方向。`;
   } else if (act === 'ok' || act === 'wrong') {
     const actuallyWrong = m.reversed && !m.fixed;
     if (act === 'ok' && actuallyWrong) mt.msg = `再看仔細：馬達 ${m.num} 的實際轉向和應有方向相反（紅色箭頭）。`;
@@ -118,7 +123,7 @@ function onClick(e, root, app) {
     else if (act === 'ok') { m.verified = true; mt.msg = `馬達 ${m.num} 確認正確。`; }
     else { m.needsFix = true; app.log(`M${m.num} 轉向相反`, 'bad'); mt.msg = `沒錯，馬達 ${m.num} 轉反了。可以在電調設定軟體中反轉方向，或對調任意兩條馬達線。`; }
   } else if (act === 'fix') {
-    m.fixed = true; m.needsFix = false; m.asked = false;
+    m.fixed = true; m.needsFix = false; m.asked = false; m.observed = false;
     app.log(`M${m.num} 已設定反轉（電調方向設定）`);
     mt.msg = `已反轉馬達 ${m.num} 的方向，請再轉一次確認。`;
   }
@@ -166,8 +171,8 @@ function draw(root, app) {
         ${mt.motors.map((m, i) => `<div class="motor-item ${m.verified ? 'done' : ''}">
           <span>M${m.num} · ${posName(m.angle)}${m.level ? (m.level === 'top' ? '（上）' : '（下）') : ''} · ${m.dir}</span>
           ${m.verified ? '<span class="ok">✓</span>' : `
-            <button class="btn small" data-act="spin" data-i="${i}">轉動</button>
-            ${m.asked ? `<button class="btn small ghost" data-act="ok" data-i="${i}">正確</button><button class="btn small ghost" data-act="wrong" data-i="${i}">相反</button>` : ''}
+            <button class="btn small" data-act="spin" data-i="${i}" ${m.spinning ? 'disabled' : ''}>${m.observed ? '再轉一次' : '轉動'}</button>
+            ${m.spinning ? '<button class="btn small ghost" disabled>觀察中…</button>' : m.observed && !m.needsFix ? `<button class="btn small ghost" data-act="ok" data-i="${i}">正確</button><button class="btn small ghost" data-act="wrong" data-i="${i}">相反</button>` : ''}
             ${m.needsFix ? `<button class="btn small warn" data-act="fix" data-i="${i}">反轉方向</button>` : ''}`}
         </div>`).join('')}
       </div>

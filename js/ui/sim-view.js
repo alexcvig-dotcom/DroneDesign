@@ -45,8 +45,9 @@ export function render(root, app) {
 
   root.innerHTML = `<div class="sim-layout">
     <div class="sim-main">
-      <div class="sim-canvas-wrap"><canvas id="sim" tabindex="0" aria-label="飛行模擬畫面"></canvas>
-        <div class="sim-msg" id="simmsg"></div></div>
+      <div class="sim-canvas-wrap"><canvas id="sim" tabindex="0" aria-label="飛行模擬畫面（點一下後可用鍵盤操作）"></canvas>
+        <div class="sim-msg" id="simmsg"></div>
+        ${COARSE ? '' : '<div class="sim-focus" id="simfocus">點一下畫面，就能用鍵盤（空白鍵解鎖）操作</div>'}</div>
       <section class="panel race-board" id="raceboard" hidden></section>
       <section class="panel sim-inst" aria-label="飛行儀表板">
         <div class="gauges" id="siminst"></div>
@@ -188,6 +189,8 @@ export function render(root, app) {
       return;
     }
     if (!down || e.repeat) return;
+    // 焦點在按鈕上時，空白鍵交給按鈕本身，避免「按鈕＋解鎖」重複觸發
+    if (e.code === 'Space' && e.target.closest?.('button, a, select')) return;
     const map = { Space: 'arm', KeyV: 'view', KeyH: 'mode', KeyR: 'reset', KeyX: 'cut', KeyT: 'trans', KeyG: 'race', KeyB: 'wind' };
     if (map[e.code] && (map[e.code] !== 'trans' || model.vtol)) { e.preventDefault(); actions[map[e.code]](); }
   };
@@ -200,8 +203,8 @@ export function render(root, app) {
 
   root.addEventListener('click', (e) => {
     const m = e.target.closest('[data-mode]')?.dataset.mode;
-    if (m) { say(setFlightMode(sim, m)); logMode(); refresh(); canvas.focus(); return; }
-    const a = e.target.closest('[data-act]')?.dataset.act; if (a) { actions[a](); canvas.focus(); }
+    if (m) { say(setFlightMode(sim, m)); logMode(); refresh(); canvas.focus({ preventScroll: true }); return; }
+    const a = e.target.closest('[data-act]')?.dataset.act; if (a) { actions[a](); canvas.focus({ preventScroll: true }); }
   });
   const sticks = mountSticks(root.querySelector('.sim-canvas-wrap'), {
     getThrottle: () => sim.throttle.value,
@@ -212,16 +215,26 @@ export function render(root, app) {
   const thr = root.querySelector('#thr');
   thr.addEventListener('input', () => sim.throttle.set(thr.value / 100));
 
+  const focusTip = root.querySelector('#simfocus');
+  if (focusTip) {
+    const upd = () => focusTip.classList.toggle('hide', document.activeElement === canvas);
+    canvas.addEventListener('focus', upd); canvas.addEventListener('blur', upd);
+    focusTip.addEventListener('click', () => canvas.focus({ preventScroll: true }));
+    setTimeout(upd, 0);
+  }
   const resize = () => {
     const r = canvas.parentElement.getBoundingClientRect();
+    if (!r.width) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.width * 9 / 16 * dpr);
     canvas.style.height = `${r.width * 9 / 16}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
   resize();
-  window.addEventListener('resize', resize);
-  cleanup.push(() => window.removeEventListener('resize', resize));
+  // 以容器實際寬度為準（版面在載入後才變窄時也能跟著縮放，不會只畫半邊）
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+  if (ro) ro.observe(canvas.parentElement); else window.addEventListener('resize', resize);
+  cleanup.push(() => { ro?.disconnect(); window.removeEventListener('resize', resize); });
 
   const drawInst = mountInstruments(root.querySelector('#siminst'));
 
@@ -308,5 +321,5 @@ export function render(root, app) {
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
-  canvas.focus();
+  canvas.focus({ preventScroll: true });
 }
