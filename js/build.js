@@ -176,8 +176,11 @@ export function liveStats(model, build, sel) {
   if (powered && weightG > 0) {
     thrustG = operatingPoint(design, 1, 1).thrustG;
     tw = thrustG / weightG;
-    hover = hoverPoint(design, weightG, 0.6);
-    flightMin = hover ? ((design.battery.mAh / 1000) * 0.8 / hover.batteryA) * 60 : null;
+    if (model.wing) flightMin = planeCruise(model, design, weightG).minutes; // 固定翼不懸停，看巡航
+    else {
+      hover = hoverPoint(design, weightG, 0.6);
+      flightMin = hover ? ((design.battery.mAh / 1000) * 0.8 / hover.batteryA) * 60 : null;
+    }
   }
   return { weightG, auwG, thrustG, tw, flightMin, hover, powered, complete: isComplete(model, build), installedCount: build.installed.length, totalParts: model.parts.length };
 }
@@ -207,6 +210,20 @@ export function ruleChecks(model, design, auw) {
   ];
 }
 
+/** 固定翼巡航（小型泡棉機的螺旋槳＋馬達效率約 40%）。 */
+export function planeCruise(model, design, massG) {
+  return cruiseEstimate(design, massG, { speed: model.wing.cruiseSpeed, liftToDrag: model.wing.liftToDrag, efficiency: 0.4 });
+}
+
+/** 固定翼的機翼數據：翼負載（g/dm²）與依重量換算的失速速度。 */
+export function wingStats(model, massG) {
+  const w = model.wing;
+  const loading = massG / (w.wingAreaM2 * 100);
+  // 失速速度與 √(重量) 成正比；model.wing.stallSpeed 是預設配置的值
+  const ref = fullWeight(model, model.defaults);
+  return { loading, stallSpeed: w.stallSpeed * Math.sqrt(massG / ref), aspect: (w.span * w.span) / w.wingAreaM2 };
+}
+
 /** 設計計算機：以完整起飛重量分析。 */
 export function designReport(model, sel) {
   const design = designFor(model, sel);
@@ -222,6 +239,15 @@ export function designReport(model, sel) {
     for (const c of report.rules.filter((x) => !x.ok)) report.warnings.unshift({ key: `rule-${c.key}`, text: `⚠ 違反 ${model.rules.cls} 規則：${c.label} ${c.value}，上限 ${c.limit}。` });
   }
   if (model.vtol) report.cruise = cruiseEstimate(design, auw, { speed: model.vtol.cruiseSpeed, liftToDrag: model.vtol.liftToDrag });
+  if (model.wing) {
+    // 固定翼靠機翼升力，不需要推力大於重量；不談懸停，改看巡航與滑跑起飛
+    report.warnings = report.warnings.filter((x) => x.key !== 'hover');
+    report.hover = null; report.hoverFull = null;
+    report.cruise = planeCruise(model, design, auw);
+    report.flightMin = report.cruise.minutes;
+    report.wing = wingStats(model, auw);
+    if (report.tw < model.minTw) report.warnings = report.warnings.map((x) => (x.key === 'tw' ? { ...x, text: `靜推力只有重量的 ${(report.tw * 100).toFixed(0)}%（建議至少 ${model.minTw * 100}%），滑跑會很長、爬升無力。` } : x));
+  }
   return { design, auw, ...report };
 }
 

@@ -79,6 +79,7 @@ export function buildScene(model) {
   for (let i = 0; i < 70; i++) {
     const x = (r() - 0.5) * spread * 3, z = (r() - 0.5) * spread * 3;
     if (Math.hypot(x, z) < 12) continue;
+    if (model.wing && Math.abs(x) < 18 && z > -30 && z < 230) continue; // 跑道淨空區
     objs.push({ type: r() > 0.25 ? 'tree' : 'pole', x, z, h: 4 + r() * 8, tone: r() });
   }
   return objs;
@@ -281,7 +282,9 @@ export function drawWorld(ctx, cam, scene, sim, opts = {}) {
   });
   const lw = (m, z) => Math.max(1, Math.min(14, (cam.f * m) / z));
 
+  if (sim.model.wing) drawRunway(ctx, cam, lw);
   // 起降平台（大小隨機型縮放）
+  else {
   const P = Math.min(2, Math.max(0.35, (sim.model.wheelbase / 1000) * 4));
   const sq = (r, y) => [[-r, y, -r], [r, y, -r], [r, y, r], [-r, y, r]];
   ctx.beginPath();
@@ -293,6 +296,7 @@ export function drawWorld(ctx, cam, scene, sim, opts = {}) {
   const q = P * 0.4, r5 = P * 0.5;
   line3(ctx, cam, [-q, 0.02, -r5], [-q, 0.02, r5]); line3(ctx, cam, [q, 0.02, -r5], [q, 0.02, r5]); line3(ctx, cam, [-q, 0.02, 0], [q, 0.02, 0]);
   ctx.stroke();
+  }
 
   // 球場圍網（先畫，當作背景結構）
   const arena = scene.find((o) => o.type === 'arena');
@@ -326,6 +330,30 @@ export function drawWorld(ctx, cam, scene, sim, opts = {}) {
       line3(ctx, cam, a, b); line3(ctx, cam, b, e); line3(ctx, cam, e, dd); line3(ctx, cam, dd, a);
       ctx.stroke(); ctx.shadowBlur = 0;
     }
+  }
+}
+
+/** 固定翼跑道：寬 10 m、長 220 m，沿 +z 方向，起點在原點後方。 */
+function drawRunway(ctx, cam, lw) {
+  const W2 = 5, z0 = -15, z1 = 205;
+  ctx.beginPath();
+  if (poly3(ctx, cam, [[-W2, 0.01, z0], [W2, 0.01, z0], [W2, 0.01, z1], [-W2, 0.01, z1]])) { ctx.fillStyle = '#4a4d52'; ctx.fill(); }
+  ctx.strokeStyle = '#f4f4f0';
+  for (let z = z0 + 8; z < z1 - 8; z += 12) {
+    const c = pt(cam, [0, 0.02, z]);
+    if (!c) continue;
+    ctx.beginPath(); ctx.lineWidth = lw(0.25, c.z); line3(ctx, cam, [0, 0.02, z], [0, 0.02, z + 6]); ctx.stroke();
+  }
+  for (const x of [-W2 + 0.3, W2 - 0.3]) {
+    const c = pt(cam, [x, 0.02, 0]);
+    ctx.beginPath(); ctx.lineWidth = c ? lw(0.2, c.z) : 1; line3(ctx, cam, [x, 0.02, z0], [x, 0.02, z1]); ctx.stroke();
+  }
+  // 跑道頭斑馬線
+  for (let i = -3; i <= 3; i++) {
+    if (!i) continue;
+    const x = i * 1.3;
+    const c = pt(cam, [x, 0.02, z0 + 3]);
+    ctx.beginPath(); ctx.lineWidth = c ? lw(0.6, c.z) : 2; line3(ctx, cam, [x, 0.02, z0 + 1], [x, 0.02, z0 + 6]); ctx.stroke();
   }
 }
 
@@ -391,6 +419,8 @@ export function drawDrone(ctx, cam, sim) {
   const px = (m_) => Math.max(1, (cam.f * m_) / center.z);
   const fillPoly = (pts, color) => { ctx.beginPath(); if (poly3(ctx, cam, pts.map(W))) { ctx.fillStyle = color; ctx.fill(); } };
 
+  if (m.layout === 'plane') return drawPlane(ctx, cam, sim, W, fillPoly, px);
+  if (m.layout === 'heli') return drawHeli(ctx, cam, sim, W, fillPoly, px);
   if (m.layout === 'quadplane') {
     fillPoly([[-rad * 2.2, 0, 0.12], [rad * 2.2, 0, 0.12], [rad * 2.1, 0, -0.12], [-rad * 2.1, 0, -0.12]], '#e9edf2');
     fillPoly([[-0.07, 0.05, rad * 1.2], [0.07, 0.05, rad * 1.2], [0.05, 0.05, -rad * 1.4], [-0.05, 0.05, -rad * 1.4]], '#c9d1db');
@@ -473,6 +503,97 @@ export function drawDrone(ctx, cam, sim) {
   }
 }
 
+function navLights(ctx, cam, sim, W, px, left, right, size) {
+  const blink = Math.floor(sim.time * 2) % 2 === 0;
+  [[left, '#ff3b3b'], [right, '#3bff7a']].forEach(([p, col], i) => {
+    const l = pt(cam, W(p));
+    if (l && (blink || i || !sim.armed)) { ctx.beginPath(); ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 8; ctx.arc(l.x, l.y, Math.max(1.5, px(size)), 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
+  });
+}
+
+/** 固定翼教練機：上單翼、機身、尾翼與機頭螺旋槳（機身座標：x 右、y 上、z 前）。 */
+function drawPlane(ctx, cam, sim, W, fillPoly, px) {
+  const S = sim.model.wing.span / 2;
+  const L = S * 1.45; // 機身長約為翼展的 0.72 倍
+  const c = S * 0.3;  // 翼弦
+  // 水平尾翼（先畫，在機身後方）
+  fillPoly([[-S * 0.32, 0.02, -L * 0.42], [S * 0.32, 0.02, -L * 0.42], [S * 0.28, 0.02, -L * 0.55], [-S * 0.28, 0.02, -L * 0.55]], '#e7ebef');
+  fillPoly([[-S * 0.32, 0.022, -L * 0.5], [S * 0.32, 0.022, -L * 0.5], [S * 0.28, 0.022, -L * 0.55], [-S * 0.28, 0.022, -L * 0.55]], '#e4572e');
+  // 機身（上下兩片做出厚度）
+  fillPoly([[-0.05, -0.04, L * 0.5], [0.05, -0.04, L * 0.5], [0.06, 0, L * 0.1], [0.03, 0, -L * 0.55], [-0.03, 0, -L * 0.55], [-0.06, 0, L * 0.1]], '#c9d0d8');
+  fillPoly([[-0.045, 0.05, L * 0.45], [0.045, 0.05, L * 0.45], [0.055, 0.06, L * 0.1], [0.02, 0.03, -L * 0.55], [-0.02, 0.03, -L * 0.55], [-0.055, 0.06, L * 0.1]], '#f3f5f7');
+  // 座艙罩
+  fillPoly([[-0.035, 0.08, L * 0.32], [0.035, 0.08, L * 0.32], [0.035, 0.09, L * 0.12], [-0.035, 0.09, L * 0.12]], '#3a5a7a');
+  // 主翼（上單翼，略帶上反角）
+  const dih = S * 0.05;
+  fillPoly([[-S, 0.1 + dih, c * 0.45], [0, 0.1, c * 0.55], [S, 0.1 + dih, c * 0.45], [S, 0.1 + dih, -c * 0.45], [0, 0.1, -c * 0.45], [-S, 0.1 + dih, -c * 0.45]], '#f7f8fa');
+  // 翼尖色帶與副翼
+  fillPoly([[S * 0.82, 0.101 + dih, c * 0.45], [S, 0.101 + dih, c * 0.45], [S, 0.101 + dih, -c * 0.45], [S * 0.82, 0.101 + dih, -c * 0.45]], '#e4572e');
+  fillPoly([[-S * 0.82, 0.101 + dih, c * 0.45], [-S, 0.101 + dih, c * 0.45], [-S, 0.101 + dih, -c * 0.45], [-S * 0.82, 0.101 + dih, -c * 0.45]], '#e4572e');
+  // 垂直尾翼
+  fillPoly([[0, 0.03, -L * 0.36], [0, 0.03, -L * 0.55], [0, 0.26, -L * 0.56], [0, 0.24, -L * 0.48]], '#e4572e');
+  // 起落架：鼻輪與主輪
+  for (const p of [[0, -0.13, L * 0.38], [-0.12, -0.13, 0], [0.12, -0.13, 0]]) {
+    const a = pt(cam, W([p[0] * 0.3, -0.03, p[2]])), b = pt(cam, W(p));
+    if (!a || !b) continue;
+    ctx.beginPath(); ctx.strokeStyle = '#2a2d33'; ctx.lineWidth = px(0.012); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    ctx.beginPath(); ctx.fillStyle = '#15171a'; ctx.arc(b.x, b.y, px(0.035), 0, Math.PI * 2); ctx.fill();
+  }
+  // 機頭螺旋槳
+  const hub = W([0, 0, L * 0.52]);
+  const pr = (sim.design.prop.d * 0.0254) / 2;
+  if (sim.armed && sim.throttle.value > 0.02) {
+    const ring = Array.from({ length: 18 }, (_, k) => { const a = (k / 18) * Math.PI * 2; return W([Math.cos(a) * pr, Math.sin(a) * pr, L * 0.52]); });
+    ctx.beginPath(); if (poly3(ctx, cam, ring)) { ctx.fillStyle = 'rgba(210,215,222,0.25)'; ctx.fill(); }
+  } else {
+    ctx.beginPath(); ctx.strokeStyle = '#1b1e22'; ctx.lineWidth = px(0.02);
+    line3(ctx, cam, W([-pr, 0, L * 0.52]), W([pr, 0, L * 0.52])); ctx.stroke();
+  }
+  const h = pt(cam, hub);
+  if (h) { ctx.beginPath(); ctx.fillStyle = '#d9dde3'; ctx.arc(h.x, h.y, px(0.025), 0, Math.PI * 2); ctx.fill(); }
+  navLights(ctx, cam, sim, W, px, [-S, 0.1 + dih, 0], [S, 0.1 + dih, 0], 0.025);
+}
+
+/** 直升機：機身＋機頭罩、尾管、主旋翼與尾旋翼。 */
+function drawHeli(ctx, cam, sim, W, fillPoly, px) {
+  const R = (sim.design.prop.d * 0.0254) / 2;
+  const spin = sim.armed ? sim.time * 40 : 0.6;
+  // 起落架滑橇
+  for (const sx of [-0.08, 0.08]) {
+    ctx.beginPath(); ctx.strokeStyle = '#2a2d33'; ctx.lineWidth = px(0.012);
+    line3(ctx, cam, W([sx, -0.12, 0.17]), W([sx, -0.12, -0.13])); ctx.stroke();
+  }
+  // 尾管與尾翼
+  ctx.beginPath(); ctx.strokeStyle = '#1d2026'; ctx.lineWidth = px(0.022);
+  line3(ctx, cam, W([0, 0.02, -0.08]), W([0, 0.03, -R * 1.15])); ctx.stroke();
+  fillPoly([[-0.06, 0.03, -R * 0.95], [0.06, 0.03, -R * 0.95], [0.05, 0.03, -R * 1.02], [-0.05, 0.03, -R * 1.02]], '#e4572e');
+  fillPoly([[0, 0.03, -R * 1.1], [0, 0.03, -R * 1.18], [0, 0.11, -R * 1.2], [0, 0.1, -R * 1.12]], '#e4572e');
+  // 機身與機頭罩
+  fillPoly([[-0.06, -0.06, 0.2], [0.06, -0.06, 0.2], [0.07, -0.05, -0.08], [-0.07, -0.05, -0.08]], '#2b2f36');
+  fillPoly([[-0.055, 0.04, 0.22], [0.055, 0.04, 0.22], [0.065, 0.07, 0.02], [0.04, 0.06, -0.1], [-0.04, 0.06, -0.1], [-0.065, 0.07, 0.02]], '#e4572e');
+  fillPoly([[-0.04, 0.05, 0.2], [0.04, 0.05, 0.2], [0.045, 0.07, 0.1], [-0.045, 0.07, 0.1]], '#22303e');
+  // 主軸與主旋翼
+  const top = W([0, 0.16, 0]);
+  const base = pt(cam, W([0, 0.06, 0])), tp = pt(cam, top);
+  if (base && tp) { ctx.beginPath(); ctx.strokeStyle = '#8a929c'; ctx.lineWidth = px(0.012); ctx.moveTo(base.x, base.y); ctx.lineTo(tp.x, tp.y); ctx.stroke(); }
+  if (sim.armed) {
+    const ring = Array.from({ length: 28 }, (_, k) => { const a = (k / 28) * Math.PI * 2; return W([Math.cos(a) * R, 0.16, Math.sin(a) * R]); });
+    ctx.beginPath(); if (poly3(ctx, cam, ring)) { ctx.fillStyle = 'rgba(200,208,218,0.2)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1; ctx.stroke(); }
+  }
+  ctx.beginPath(); ctx.strokeStyle = sim.armed ? 'rgba(25,25,25,0.4)' : '#16191d'; ctx.lineWidth = px(0.03);
+  line3(ctx, cam, W([Math.cos(spin) * R, 0.16, Math.sin(spin) * R]), W([-Math.cos(spin) * R, 0.16, -Math.sin(spin) * R])); ctx.stroke();
+  // 尾旋翼（垂直的小圓盤，在尾管左側）
+  const tr = R * 0.17, tz = -R * 1.15;
+  if (sim.armed) {
+    const ring = Array.from({ length: 14 }, (_, k) => { const a = (k / 14) * Math.PI * 2; return W([-0.03, 0.03 + Math.sin(a) * tr, tz + Math.cos(a) * tr]); });
+    ctx.beginPath(); if (poly3(ctx, cam, ring)) { ctx.fillStyle = 'rgba(200,208,218,0.3)'; ctx.fill(); }
+  } else {
+    ctx.beginPath(); ctx.strokeStyle = '#16191d'; ctx.lineWidth = px(0.015);
+    line3(ctx, cam, W([-0.03, 0.03 + tr, tz]), W([-0.03, 0.03 - tr, tz])); ctx.stroke();
+  }
+  navLights(ctx, cam, sim, W, px, [-0.07, 0, -0.05], [0.07, 0, -0.05], 0.012);
+}
+
 export function drawOsd(ctx, w, h, sim, fpv, cam) {
   const t = sim.telemetry;
   const font = (px, bold = true) => `${bold ? '700 ' : ''}${px}px ui-monospace, Menlo, Consolas, monospace`;
@@ -494,7 +615,7 @@ export function drawOsd(ctx, w, h, sim, fpv, cam) {
   txt(`ALT ${sim.pos[1].toFixed(1)}m`, w - 16, 54, 16, 'right');
   txt(`${(t.speed * 3.6 || 0).toFixed(0)}km/h`, w - 16, 76, 16, 'right');
   txt(`DIST ${Math.hypot(sim.pos[0], sim.pos[2]).toFixed(0)}m`, w - 16, 98, 14, 'right');
-  const mode = sim.mode === 'fw' ? 'FBWB' : sim.mode === 'transition' ? 'TRANS' : sim.acro ? 'ACRO' : sim.altHold ? 'ALTHOLD' : 'ANGLE';
+  const mode = sim.model.wing ? 'FBWA' : sim.mode === 'fw' ? 'FBWB' : sim.mode === 'transition' ? 'TRANS' : sim.acro ? 'ACRO' : sim.altHold ? 'ALTHOLD' : 'ANGLE';
   if (sim.wind?.on && t.wind) {
     // 風速與風向（箭頭指向風吹去的方向，相對機頭）
     const ws = Math.hypot(t.wind[0], t.wind[2]);

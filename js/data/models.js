@@ -1,4 +1,4 @@
-// 16 種教學機型（含 F9A 無人機足球兩個級別）。零件的 w 可為數字（克）或 'motor' | 'prop' | 'battery' | 'esc'，
+// 18 種教學機型（含 F9A 無人機足球兩個級別、固定翼教練機與直升機）。零件的 w 可為數字（克）或 'motor' | 'prop' | 'battery' | 'esc'，
 // 表示重量取自設計計算機目前選擇的零件；qty 為 'motors' 時數量等於馬達數。
 
 const part = (id, name, w, deps = [], extra = {}) => ({ id, name, w, deps, ...extra });
@@ -282,6 +282,57 @@ export const MODELS = [
     ],
     sim: { drag: 1.1, maxAngle: 35, yawRate: 180, fpvTilt: 0, soccer: true },
   },
+  {
+    id: 'plane', name: '固定翼教練機（1.4 m 翼展）', short: '固定翼教練機', category: '固定翼', layout: 'plane', motorCount: 1, wheelbase: 1400,
+    firmware: 'ardupilot', minTw: 0.6, avionicsA: 0.6,
+    summary: '上單翼、前三點起落架的泡棉教練機：一顆拉力馬達提供推力，主翼產生升力，副翼／升降舵／方向舵控制姿態。要在跑道上滑跑加速、超過失速速度後拉桿起飛；續航遠長於同重量的多旋翼。',
+    esc: { name: '電調 30A（含 BEC）', ratingA: 30, w: 28 },
+    escProtocol: 'PWM', // 固定翼電調接飛控的油門通道（一般 PWM）
+    wing: { span: 1.4, wingAreaM2: 0.29, cl: 0.55, cruiseSpeed: 12, stallSpeed: 7, liftToDrag: 6 },
+    options: { battery: ['b3s2200', 'b3s3300'], motor: ['m2212', 'm3110'], prop: ['p8045', 'p9045', 'p1045', 'p1050'] },
+    defaults: { battery: 'b3s2200', motor: 'm2212', prop: 'p9045' },
+    parts: [
+      part('frame', '機身（EPO 泡棉）', 220, [], { cat: 'frame', tip: '機身內的木質骨架承受馬達與起落架的力，檢查有沒有裂痕。' }),
+      part('gear', '前三點起落架', 35, ['frame'], { cat: 'frame', tip: '鼻輪連到方向舵伺服機，地面滑行時靠它轉向。' }),
+      part('wings', '主翼（1.4 m 翼展）', 180, ['frame'], { cat: 'frame', tip: '主翼用翼管與螺絲固定，左右兩半的安裝角必須相同。' }),
+      part('tail', '水平尾翼與垂直尾翼', 45, ['frame'], { cat: 'frame', tip: '水平尾翼要與主翼平行，否則會一直往一側滾轉。' }),
+      part('motors', '拉力馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor', tip: '馬達裝在機頭防火牆，預留約 2° 右拉角抵消扭力。' }),
+      part('esc', '電調 30A（含 BEC）', 'esc', ['frame'], { cat: 'esc', electrical: true, tip: '電調放在機身進風口後方，靠氣流散熱；BEC 供電給伺服機。' }),
+      part('fc', '飛控（ArduPilot 固定翼）', 12, ['esc'], { cat: 'fc', electrical: true, tip: '飛控箭頭朝機頭，裝在重心附近。' }),
+      part('servos', '舵機 ×4（副翼 ×2、升降舵、方向舵）', 36, ['wings', 'tail', 'fc'], { cat: 'esc', electrical: true, tip: '上電後先確認舵面中立、方向正確：拉桿時升降舵要往上。' }),
+      part('gps', 'GPS／羅盤', 18, ['fc'], { cat: 'gps', electrical: true, tip: '固定翼的自動返航（RTL）與航線任務都需要 GPS。' }),
+      part('airspeed', '空速計', 10, ['fc'], { cat: 'gps', electrical: true, tip: '固定翼要看「空速」不是地速，逆風時地速會比空速低。' }),
+      part('rx', 'ELRS 接收機', 2, ['fc'], { cat: 'rx', electrical: true, tip: '天線伸出機身外，與碳纖維、電線保持距離。' }),
+      part('props', '螺旋槳', 'prop', ['motors'], { qty: 'motors', cat: 'prop', tip: '固定翼槳的正面（有字的一面）朝前，槳罩要鎖緊。' }),
+      part('battery', '電池', 'battery', ['esc', 'frame'], { cat: 'battery', electrical: true, tip: '前後移動電池調整重心：重心要在主翼前緣後方約 25–30% 翼弦。' }),
+    ],
+    sim: { drag: 0.3, maxAngle: 35, yawRate: 40, fpvTilt: 0 },
+  },
+  {
+    id: 'heli', name: '450 級電動直升機', short: '直升機', category: '直升機', layout: 'heli', motorCount: 1, wheelbase: 710,
+    firmware: 'ardupilot', minTw: 1.5, avionicsA: 1.2, thrustEff: 0.55,
+    summary: '單一主旋翼加尾旋翼的傳統直升機：主馬達經齒輪減速帶動主旋翼，十字盤改變旋翼螺距來控制前後左右；尾旋翼抵消主旋翼的反扭力並控制機頭方向。尾旋翼與高轉速主旋翼的阻力會吃掉約四成功率，所以計算機的推力效率設為 55%。',
+    esc: { name: '電調 60A（含 BEC）', ratingA: 60, w: 40 },
+    escProtocol: 'PWM', // 直升機電調以 PWM 接收轉速指令，多數內建定速功能
+    options: { battery: ['b3s2200', 'b3s3300'], motor: ['mh3500', 'mh3800'], prop: ['r325', 'r315'] },
+    defaults: { battery: 'b3s2200', motor: 'mh3500', prop: 'r325' },
+    parts: [
+      part('frame', '主框架（碳纖側板）', 150, [], { cat: 'frame', tip: '主框架左右側板要平行，螺絲上螺絲膠。' }),
+      part('motors', '主馬達', 'motor', ['frame'], { qty: 'motors', cat: 'motor', tip: '馬達齒輪與主齒輪的間隙要留一張紙的厚度。' }),
+      part('esc', '電調 60A（含 BEC）', 'esc', ['frame'], { cat: 'esc', electrical: true, tip: '直升機電調通常開啟「定速（Governor）」模式，讓主旋翼轉速固定。' }),
+      part('head', '主旋翼頭與十字盤', 85, ['frame'], { cat: 'frame', tip: '十字盤要水平，連桿長度左右相同。' }),
+      part('boom', '尾管與尾傳動', 55, ['frame'], { cat: 'frame', tip: '尾傳動皮帶鬆緊適中：太鬆會跳齒、太緊會耗功。' }),
+      part('tail', '尾旋翼與尾伺服', 35, ['boom'], { cat: 'frame', tip: '尾旋翼抵消主旋翼的反扭力；尾伺服改變尾槳螺距來控制機頭方向。' }),
+      part('fc', '無副翼飛控（Flybarless）', 15, ['esc'], { cat: 'fc', electrical: true, tip: '飛控要裝在減震墊上，直升機的振動比多旋翼大很多。' }),
+      part('servos', '十字盤伺服機 ×3', 45, ['head', 'fc'], { cat: 'esc', electrical: true, tip: '三顆伺服機以 120° 排列推動十字盤（CCPM 混控）。' }),
+      part('gps', 'GPS／羅盤', 18, ['fc'], { cat: 'gps', electrical: true, tip: 'ArduPilot 直升機用 GPS 做定點與自動返航。' }),
+      part('rx', 'ELRS 接收機', 2, ['fc'], { cat: 'rx', electrical: true, tip: '失控保護設定為「降落」或「停止馬達」。' }),
+      part('canopy', '機頭罩', 30, ['fc'], { cat: 'frame', tip: '機頭罩保護電子零件，也讓操作者分辨機頭方向。' }),
+      part('props', '主旋翼葉片', 'prop', ['motors', 'head'], { qty: 'motors', cat: 'prop', tip: '兩片主旋翼要等重、鎖緊到「甩動時剛好能擺正」的鬆緊度。' }),
+      part('battery', '電池', 'battery', ['esc', 'frame'], { cat: 'battery', electrical: true, tip: '電池放在主軸正下方附近，重心偏移會讓直升機一直往一邊飄。' }),
+    ],
+    sim: { drag: 0.45, maxAngle: 30, yawRate: 180, fpvTilt: 0 },
+  },
 ];
 
 export const MODEL_BY_ID = Object.fromEntries(MODELS.map((m) => [m.id, m]));
@@ -319,6 +370,9 @@ export const LAYOUTS = {
   },
 };
 LAYOUTS.quadplane = { ardupilot: LAYOUTS.quadx.ardupilot };
+// 單一動力：固定翼的拉力馬達在機頭（從後方看順時針＝俯視 CCW 規則不適用，這裡只標出位置）；直升機主旋翼在中心
+LAYOUTS.plane = { ardupilot: [{ num: 3, angle: 0, dir: 'CW', center: true, tractor: true }] };
+LAYOUTS.heli = { ardupilot: [{ num: 8, angle: 0, dir: 'CW', center: true }] };
 LAYOUTS.quadx.espdrone = LAYOUTS.quadx.crazyflie;
 
 export function motorLayout(model) {

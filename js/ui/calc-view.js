@@ -73,12 +73,16 @@ function draw(root, app) {
       ${stat('起飛重量', formatMass(r.auw))}
       ${stat('總推力（滿油門）', formatMass(r.full.thrustG))}
       ${stat('推重比', `${r.tw.toFixed(2)}:1`, twCls)}
+      ${r.wing ? `
+      ${stat('翼負載', `${r.wing.loading.toFixed(1)} g/dm²<small>翼面積 ${(model.wing.wingAreaM2 * 100).toFixed(0)} dm²，展弦比 ${r.wing.aspect.toFixed(1)}</small>`, r.wing.loading > 45 ? 'bad' : '')}
+      ${stat('失速速度', `${r.wing.stallSpeed.toFixed(1)} m/s<small>約 ${(r.wing.stallSpeed * 3.6).toFixed(0)} km/h；起飛需超過此速度</small>`)}
+      ${stat('巡航電流', `${r.cruise.amps.toFixed(1)} A<small>${model.wing.cruiseSpeed} m/s 平飛約 ${r.cruise.powerW.toFixed(0)} W</small>`)}` : `
       ${stat('懸停油門', r.hover ? `${(r.hover.throttle * 100).toFixed(0)}%<small>電池 60% 時${r.hoverFull ? `；滿電 ${(r.hoverFull.throttle * 100).toFixed(0)}%` : ''}</small>` : '無法懸停', r.hover && r.hover.throttle < 0.6 ? '' : 'bad')}
       ${stat('懸停電流', r.hover ? `${r.hover.batteryA.toFixed(1)} A` : '—')}
-      ${stat('懸停時間', formatMinutes(r.flightMin))}
+      ${stat('懸停時間', formatMinutes(r.flightMin))}`}
       ${stat('滿油門電流', `${r.full.batteryA.toFixed(1)} A<small>${model.motorCount} × ${r.full.motorA.toFixed(1)} A 馬達＋${(r.full.batteryA - r.full.motorA * model.motorCount).toFixed(1)} A 航電</small>`)}
       ${stat('滿油門電壓下降', `${r.full.sag.toFixed(2)} V`)}
-      ${r.cruise ? stat('固定翼巡航時間', formatMinutes(r.cruise.minutes), 'good') : ''}
+      ${r.cruise ? stat(model.wing ? '巡航時間' : '固定翼巡航時間', formatMinutes(r.cruise.minutes), 'good') : ''}
       ${r.cruise ? stat('巡航航程', `${r.cruise.rangeKm.toFixed(0)} km`, 'good') : ''}
     </div>
     ${bar('電調負載（單路）', r.checks.esc.perChannel, model.esc.ratingA, 'A', `每路滿油門 ${r.checks.esc.perChannel.toFixed(1)} A，在單路額定 ${model.esc.ratingA} A 內。`, `超過電調單路額定！每路 ${r.checks.esc.perChannel.toFixed(1)} A ＞ ${model.esc.ratingA} A。`)}
@@ -87,7 +91,9 @@ function draw(root, app) {
     ${bar('馬達電流（單顆）', r.full.motorA, design.motor.maxA, 'A', '在馬達額定內。', '超過馬達最大電流，會過熱。')}
     ${r.rules ? `<div class="rules"><h4>${model.rules.cls} 比賽規則檢查（FAI CIAM F9 2026）</h4><table class="table"><tbody>${r.rules.map((c) => `<tr class="${c.ok ? '' : 'bad'}"><td>${c.ok ? '✓' : '✗'} ${c.label}</td><td>${c.value}</td><td class="muted">上限 ${c.limit}</td></tr>`).join('')}</tbody></table><p class="hint">球場 ${model.rules.arena}；球門圈內徑 ${model.rules.ringInnerCm} cm、外徑 ${model.rules.ringOuterCm} cm。每隊 3–5 架，只有前鋒穿過對方球門圈才算得分；一場三局、每局 3 分鐘，先贏兩局者勝。</p></div>` : ''}
     ${r.warnings.length ? `<ul class="warnings">${r.warnings.map((w) => `<li>${w.text}</li>`).join('')}</ul>` : ''}
-    ${r.cruise ? `<p class="hint">VTOL 的懸停時間只代表升力馬達持續懸停；實際任務多半是起降各約 1 分鐘懸停，其餘時間以固定翼巡航（${model.vtol.cruiseSpeed} m/s，升阻比約 ${model.vtol.liftToDrag}）。</p>` : ''}`;
+    ${model.wing ? `<p class="hint">固定翼靠機翼產生升力，推力只需克服阻力：平飛時需要的推力約為重量 ÷ 升阻比（${model.wing.liftToDrag}），所以推重比小於 1 也能飛。推重比越高，滑跑越短、爬升越快。</p>` : ''}
+    ${model.layout === 'heli' ? `<p class="hint">直升機的主馬達經 11.5:1 齒輪減速帶動主旋翼，馬達選單中的「主軸等效 KV」已換算齒比。尾旋翼與高轉速主旋翼的阻力約吃掉四成功率，所以推力已乘上 ${Math.round(model.thrustEff * 100)}% 效率。</p>` : ''}
+    ${r.cruise && model.vtol ? `<p class="hint">VTOL 的懸停時間只代表升力馬達持續懸停；實際任務多半是起降各約 1 分鐘懸停，其餘時間以固定翼巡航（${model.vtol.cruiseSpeed} m/s，升阻比約 ${model.vtol.liftToDrag}）。</p>` : ''}`;
 
   const pts = [0.25, 0.5, 0.75, 1].map((t) => ({ t, hover: false }));
   if (r.hoverFull) pts.push({ t: r.hoverFull.throttle, hover: true });
@@ -99,7 +105,7 @@ function draw(root, app) {
   root.querySelector('#curve').innerHTML = `
     <div class="panel-head"><h3>油門曲線（滿電）</h3></div>
     <table class="table"><thead><tr><th>油門</th><th>總推力</th><th>電流</th><th>電池電壓</th><th>轉速 rpm</th><th>功率</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="hint">「懸停」列是滿電時總推力剛好等於起飛重量 ${formatMass(r.auw)} 的油門。推力並非單純與油門平方成正比：電流越大，電池內阻造成的電壓下降（sag）越明顯，所以高油門的推力會比平方關係推算的少。電池用到約 60% 時電壓較低，懸停油門會升到 ${r.hover ? (r.hover.throttle * 100).toFixed(0) + '%' : '—'}（上方計算結果採用這個較保守的值）。</p>`;
+    ${model.wing ? `<p class="hint">表中「總推力」是靜止時的推力；飛行中空速越快，螺旋槳吃到的相對氣流越大，推力會下降（螺距速度約 ${Math.round(operatingPoint(design, 1, 1).rpm / 60 * design.prop.p * 0.0254)} m/s 時趨近於零）。</p>` : `<p class="hint">「懸停」列是滿電時總推力剛好等於起飛重量 ${formatMass(r.auw)} 的油門。推力並非單純與油門平方成正比：電流越大，電池內阻造成的電壓下降（sag）越明顯，所以高油門的推力會比平方關係推算的少。電池用到約 60% 時電壓較低，懸停油門會升到 ${r.hover ? (r.hover.throttle * 100).toFixed(0) + '%' : '—'}（上方計算結果採用這個較保守的值）。</p>`}`;
 
   const parts = model.parts.map((p) => ({ p, w: partWeight(model, p, sel) })).sort((a, b2) => b2.w - a.w);
   const total = r.auw;

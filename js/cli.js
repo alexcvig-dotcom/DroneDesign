@@ -5,7 +5,7 @@
 import { CHEMISTRY } from './data/catalog.js';
 import { operatingPoint } from './physics.js';
 
-const MIXER = { quadx: 'QUADX', hex6x: 'HEX6X', x8coax: 'OCTOX8', quadplane: 'QUADX' };
+const MIXER = { quadx: 'QUADX', hex6x: 'HEX6X', x8coax: 'OCTOX8', quadplane: 'QUADX', plane: 'AIRPLANE', heli: 'HELI' };
 
 /** 找出讓每路電流不超過電調額定的最大輸出比例（%）。 */
 export function safeOutputLimit(design) {
@@ -94,6 +94,9 @@ export function paramRule(key, value, { cells, chem }) {
     BATT_LOW_VOLT: { min: 0, max: Number(maxPack), unit: 'V' },
     BATT_CRT_VOLT: { min: 0, max: Number(maxPack), unit: 'V' },
     FRAME_CLASS: { min: 0, max: 17 },
+    AIRSPEED_CRUISE: { min: 5, max: 60, unit: 'm/s' },
+    AIRSPEED_MIN: { min: 5, max: 60, unit: 'm/s' },
+    TRIM_THROTTLE: { min: 0, max: 100, unit: '%' },
     INS_HNTCH_FREQ: { min: 10, max: 495, unit: 'Hz' },
     'pm.lowVoltage': { min: 2.5, max: 4.35, unit: 'V' },
     'pm.criticalLowVoltage': { min: 2.5, max: 4.35, unit: 'V' },
@@ -145,6 +148,38 @@ export function generateParams(model, design, report) {
     add('osd_current_pos', 2465, 'OSD 顯示電流');
     add('osd_mah_drawn_pos', 2497, 'OSD 顯示已用 mAh');
     add('hover_throttle', Math.round(1000 + hoverThr * 1000), '估計懸停油門（us）');
+  } else if (fw === 'ardupilot' && model.layout === 'plane') {
+    // ArduPlane：沒有 FRAME_CLASS，舵面與油門由 SERVOn_FUNCTION 指定
+    add('SERVO1_FUNCTION', 4, '4＝副翼（兩顆副翼伺服用 Y 線）');
+    add('SERVO2_FUNCTION', 19, '19＝升降舵');
+    add('SERVO3_FUNCTION', 70, '70＝油門（接電調）');
+    add('SERVO4_FUNCTION', 21, '21＝方向舵（同時帶動鼻輪）');
+    add('ARSPD_TYPE', 1, '類比空速計');
+    add('AIRSPEED_CRUISE', model.wing.cruiseSpeed, '巡航空速 m/s');
+    add('AIRSPEED_MIN', Math.ceil(report.wing.stallSpeed * 1.3), '最低空速（失速速度 ×1.3）');
+    add('TKOFF_ROTATE_SPD', Math.ceil(report.wing.stallSpeed * 1.2), '自動起飛時超過此空速才拉起機頭');
+    add('TRIM_THROTTLE', 55, '平飛所需油門 %（試飛後調整）');
+    add('BATT_MONITOR', 4, '類比電壓與電流');
+    add('BATT_CAPACITY', b.mAh, 'mAh');
+    add('BATT_LOW_VOLT', (cells * (chem.empty + 0.2)).toFixed(1), '低電量觸發返航');
+    add('BATT_CRT_VOLT', (cells * chem.empty).toFixed(1), '臨界電量觸發降落');
+    add('BATT_FS_LOW_ACT', 1, '1＝返航 RTL');
+    add('THR_FAILSAFE', 1, '遙控失聯保護');
+  } else if (fw === 'ardupilot' && model.layout === 'heli') {
+    add('FRAME_CLASS', 6, '6＝傳統直升機（Heli）');
+    add('H_SW_TYPE', 3, '3＝H3_120：三顆伺服以 120° 推動十字盤（CCPM）');
+    add('H_TAIL_TYPE', 0, '0＝尾伺服控制尾槳螺距');
+    add('H_RSC_MODE', 4, '4＝定速（Governor）：主旋翼轉速固定，升力由螺距控制');
+    add('SERVO8_FUNCTION', 31, '31＝主旋翼速度控制（接電調）');
+    add('BATT_MONITOR', 4, '類比電壓與電流');
+    add('BATT_CAPACITY', b.mAh, 'mAh');
+    add('BATT_LOW_VOLT', (cells * (chem.empty + 0.2)).toFixed(1), '低電量觸發返航');
+    add('BATT_CRT_VOLT', (cells * chem.empty).toFixed(1), '臨界電量觸發降落');
+    add('BATT_FS_LOW_ACT', 2, '2＝返航 RTL');
+    add('BATT_FS_CRT_ACT', 1, '1＝原地降落');
+    add('FS_THR_ENABLE', 1, '遙控失聯保護');
+    add('INS_HNTCH_ENABLE', 1, '諧波陷波濾波器');
+    add('INS_HNTCH_FREQ', Math.max(10, Math.round((report.hover?.rpm ?? 1500) / 60)), '主旋翼轉頻（Hz）');
   } else if (fw === 'ardupilot') {
     const cls = { quadx: 1, hex6x: 2, x8coax: 4, quadplane: 1 }[model.layout];
     const pre = model.layout === 'quadplane' ? 'Q_' : '';

@@ -204,10 +204,12 @@ function renderHead() {
   const photo = DRONE_PHOTOS[m.id];
   fig.hidden = !photo;
   fig.innerHTML = photo ? `<img src="${photo.file}" alt="${m.name}的真實照片" loading="lazy" decoding="async" /><figcaption>${creditHtml(photo)}</figcaption>` : '';
-  const fw = { betaflight: 'Betaflight', ardupilot: 'ArduPilot', crazyflie: 'Crazyflie 韌體', espdrone: 'ESP-Drone' }[m.firmware];
-  const layout = { quadx: '四軸 X', hex6x: '六軸 X', x8coax: 'X8 同軸', quadplane: 'Quadplane VTOL' }[m.layout];
+  const fw = m.layout === 'plane' ? 'ArduPlane' : m.layout === 'heli' ? 'ArduPilot TradHeli' : { betaflight: 'Betaflight', ardupilot: 'ArduPilot', crazyflie: 'Crazyflie 韌體', espdrone: 'ESP-Drone' }[m.firmware];
+  const layout = { quadx: '四軸 X', hex6x: '六軸 X', x8coax: 'X8 同軸', quadplane: 'Quadplane VTOL', plane: '固定翼（上單翼）', heli: '單旋翼＋尾旋翼' }[m.layout];
+  const sizeTag = m.layout === 'plane' ? `翼展 ${m.wheelbase} mm` : m.layout === 'heli' ? `主旋翼直徑 ${m.wheelbase} mm` : `軸距 ${m.wheelbase} mm`;
+  const motorTag = m.layout === 'plane' ? '1 顆拉力馬達' : m.layout === 'heli' ? '1 顆主馬達' : `${m.motorCount} 升力馬達`;
   const caa = CAA_BY_ID[caaClassOf(m)];
-  document.getElementById('model-tags').innerHTML = `<span class="tag caa" title="民航局構造分類：${caa.desc}">${caa.name}</span>` + [layout, `${m.motorCount} 升力馬達`, `軸距 ${m.wheelbase} mm`, fw].map((t) => `<span class="tag">${t}</span>`).join('');
+  document.getElementById('model-tags').innerHTML = `<span class="tag caa" title="民航局構造分類：${caa.desc}">${caa.name}</span>` + [layout, motorTag, sizeTag, fw].map((t) => `<span class="tag">${t}</span>`).join('');
 }
 
 export function renderStats() {
@@ -219,7 +221,7 @@ export function renderStats() {
     item('目前重量', formatMass(s.weightG), '', '只計算已安裝的零件'),
     item('起飛重量', formatMass(s.auwG), 'muted', '全部零件裝好的重量'),
     item('推重比', s.tw == null ? '—' : `${s.tw.toFixed(2)}:1`, twCls, s.powered ? '以目前已安裝的零件計算' : '需裝好馬達、槳、電調與電池'),
-    item('懸停時間', s.flightMin == null ? '—' : formatMinutes(s.flightMin), s.flightMin == null ? 'muted' : '', '使用 80% 電量的懸停估計'),
+    item(app.model.wing ? '巡航時間' : '懸停時間', s.flightMin == null ? '—' : formatMinutes(s.flightMin), s.flightMin == null ? 'muted' : '', app.model.wing ? '使用 80% 電量、以巡航速度平飛的估計' : '使用 80% 電量的懸停估計'),
     item('組裝', `${s.installedCount}/${s.totalParts}`, s.complete ? 'good' : ''),
     item('可飛行', r.fly.ok ? '是' : '否', r.fly.ok ? 'good' : 'muted', r.fly.reason ?? ''),
   ].join('');
